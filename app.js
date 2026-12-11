@@ -9,6 +9,8 @@
   const STORAGE_KEY = 'apple_ten_v1';
   const CORE_RATIO = 0.74;
   const RELEASE_SLIP_MS = 90;
+  const HARD_RELEASE_SLIP_MS = 45;
+  const OUTSIDE_CANCEL_MARGIN_PX = 22;
   const COMBO_WINDOW_MS = 3000;
   const MAX_HISTORY = 20;
 
@@ -470,7 +472,7 @@
     if (isDaily) {
       ui.diffNote.innerHTML = '데일리 모드는 전원 동일 조건(<strong>10×17 · 노멀 120초</strong>)으로 고정됩니다';
     } else if (isRush) {
-      const hardTxt = effectiveDiff === 'hard' ? ' · <strong>합계숨김/-2초</strong>' : '';
+      const hardTxt = effectiveDiff === 'hard' ? ' · <strong>합계숨김/-2초(1칸·보드밖 취소)</strong>' : '';
       ui.diffNote.innerHTML = `3·4·5개 +2/+4/+6s · 2개 3콤보+0.5s · 황금+5s/리스폰 · 4콤보 피버(2x/+1s) · 셔플(-5s)${hardTxt}`;
     } else if (isVersus) {
       if (hasFriendGhost) {
@@ -482,7 +484,7 @@
       } else {
         const aiCfg = Rival.getAiTierConfig(selectedRivalTier);
         const diffSync = effectiveDiff === 'hard'
-          ? ' · 하드 AI 보정'
+          ? ' · 하드 AI 보정(1칸·보드밖 취소)'
           : (effectiveDiff === 'easy' ? ' · 이지 AI 보정' : '');
         ui.diffNote.innerHTML = `<strong>${aiCfg.label}</strong> (${aiCfg.desc}) · ${scaleCfg.durations[effectiveDiff]}초${diffSync}`;
       }
@@ -624,12 +626,16 @@
     active: false,
     pointerId: null,
     gridRect: null,
+    frameRect: null,
     startX: 0,
     startY: 0,
     currX: 0,
     currY: 0,
     selection: null,
     wasExactTen: false,
+    hasMultiSelected: false,
+    isOutsideCancel: false,
+    isReturnCancel: false,
     lastExactTen: null,
     lastExactTenTs: 0,
     lastExactTenX: 0,
@@ -1495,7 +1501,7 @@
   function clearHighlightedCells() {
     for (let i = 0; i < highlightedIndices.length; i++) {
       const el = cellEls[highlightedIndices[i]];
-      if (el) el.classList.remove('is-selected', 'is-match', 'is-over');
+      if (el) el.classList.remove('is-selected', 'is-match', 'is-over', 'is-cancel');
     }
     highlightedIndices = [];
   }
@@ -1503,15 +1509,29 @@
   function clearDragVisuals() {
     drag.active = false;
     drag.pointerId = null;
+    drag.frameRect = null;
     drag.selection = null;
     drag.wasExactTen = false;
+    drag.hasMultiSelected = false;
+    drag.isOutsideCancel = false;
+    drag.isReturnCancel = false;
     drag.lastExactTen = null;
     drag.lastExactTenTs = 0;
     clearHighlightedCells();
     ui.dragBox.hidden = true;
-    ui.dragBox.classList.remove('is-match', 'is-over');
+    ui.dragBox.classList.remove('is-match', 'is-over', 'is-cancel');
     ui.sumBadge.hidden = true;
-    ui.sumBadge.classList.remove('is-match', 'is-over');
+    ui.sumBadge.classList.remove('is-match', 'is-over', 'is-cancel');
+  }
+
+  function positionBadge(rx0, ry0, rx1, ry1) {
+    const centerX = clamp((rx0 + rx1) * 0.5, 58, window.innerWidth - 58);
+    let badgeY = ry0 - 44;
+    if (badgeY < 56) {
+      badgeY = Math.min(window.innerHeight - 40, ry1 + 12);
+    }
+    ui.sumBadge.style.left = `${centerX}px`;
+    ui.sumBadge.style.top = `${badgeY}px`;
   }
 
   function updateDragVisuals() {
@@ -1541,24 +1561,79 @@
 
     clearHighlightedCells();
 
-    if (!sel) {
-      drag.wasExactTen = false;
-      ui.dragBox.classList.remove('is-match', 'is-over');
-      ui.sumBadge.hidden = true;
-      return;
-    }
-
-    if (sel.sum === Engine.TARGET_SUM) {
-      drag.lastExactTen = sel;
-      drag.lastExactTenTs = performance.now();
-      drag.lastExactTenX = drag.currX;
-      drag.lastExactTenY = drag.currY;
-    }
-
+    // Hard mental-math mode: no sum/color hints, plus intuitive out-of-board & 1-cell return cancel feedback
     if (state.hideSum) {
       drag.wasExactTen = false;
-      ui.dragBox.classList.remove('is-match', 'is-over');
+      const fr = drag.frameRect || rect;
+      const isOutsideCancel = (
+        drag.currX < fr.left - OUTSIDE_CANCEL_MARGIN_PX ||
+        drag.currX > fr.right + OUTSIDE_CANCEL_MARGIN_PX ||
+        drag.currY < fr.top - OUTSIDE_CANCEL_MARGIN_PX ||
+        drag.currY > fr.bottom + OUTSIDE_CANCEL_MARGIN_PX
+      );
+
+      if (isOutsideCancel) {
+        drag.isOutsideCancel = true;
+        drag.isReturnCancel = false;
+        ui.dragBox.classList.remove('is-match', 'is-over');
+        ui.dragBox.classList.add('is-cancel');
+        ui.sumBadge.hidden = false;
+        ui.sumBadge.classList.remove('is-match', 'is-over');
+        ui.sumBadge.classList.add('is-cancel');
+        ui.sumBadge.textContent = '보드 밖 · 취소';
+        positionBadge(rx0, ry0, rx1, ry1);
+        return;
+      }
+
+      drag.isOutsideCancel = false;
+
+      if (sel && sel.count >= 2) {
+        drag.hasMultiSelected = true;
+      }
+
+      if (sel && sel.sum === Engine.TARGET_SUM) {
+        drag.lastExactTen = sel;
+        drag.lastExactTenTs = performance.now();
+        drag.lastExactTenX = drag.currX;
+        drag.lastExactTenY = drag.currY;
+      }
+
+      const isReturnCancel = drag.hasMultiSelected && (!sel || sel.count <= 1);
+      drag.isReturnCancel = isReturnCancel;
+
+      if (isReturnCancel) {
+        ui.dragBox.classList.remove('is-match', 'is-over');
+        ui.dragBox.classList.add('is-cancel');
+
+        if (sel) {
+          for (let r = sel.cr1; r <= sel.cr2; r++) {
+            const rowOffset = r * state.cols;
+            for (let c = sel.cc1; c <= sel.cc2; c++) {
+              const idx = rowOffset + c;
+              if (state.board[idx] > 0) {
+                const el = cellEls[idx];
+                if (el) {
+                  el.classList.add('is-cancel');
+                  highlightedIndices.push(idx);
+                }
+              }
+            }
+          }
+        }
+
+        ui.sumBadge.hidden = false;
+        ui.sumBadge.classList.remove('is-match', 'is-over');
+        ui.sumBadge.classList.add('is-cancel');
+        ui.sumBadge.textContent = '취소';
+        positionBadge(rx0, ry0, rx1, ry1);
+        return;
+      }
+
+      ui.dragBox.classList.remove('is-match', 'is-over', 'is-cancel');
       ui.sumBadge.hidden = true;
+      ui.sumBadge.classList.remove('is-match', 'is-over', 'is-cancel');
+
+      if (!sel) return;
 
       for (let r = sel.cr1; r <= sel.cr2; r++) {
         const rowOffset = r * state.cols;
@@ -1574,6 +1649,25 @@
         }
       }
       return;
+    }
+
+    drag.isOutsideCancel = false;
+    drag.isReturnCancel = false;
+    ui.dragBox.classList.remove('is-cancel');
+    ui.sumBadge.classList.remove('is-cancel');
+
+    if (!sel) {
+      drag.wasExactTen = false;
+      ui.dragBox.classList.remove('is-match', 'is-over');
+      ui.sumBadge.hidden = true;
+      return;
+    }
+
+    if (sel.sum === Engine.TARGET_SUM) {
+      drag.lastExactTen = sel;
+      drag.lastExactTenTs = performance.now();
+      drag.lastExactTenX = drag.currX;
+      drag.lastExactTenY = drag.currY;
     }
 
     const isMatch = sel.sum === Engine.TARGET_SUM;
@@ -1606,24 +1700,26 @@
     ui.sumBadge.classList.toggle('is-match', isMatch);
     ui.sumBadge.classList.toggle('is-over', isOver);
     ui.sumBadge.textContent = isMatch ? `10 · ${sel.count}개` : String(sel.sum);
-
-    const centerX = clamp((rx0 + rx1) * 0.5, 48, window.innerWidth - 48);
-    let badgeY = ry0 - 44;
-    if (badgeY < 56) {
-      badgeY = Math.min(window.innerHeight - 40, ry1 + 12);
-    }
-    ui.sumBadge.style.left = `${centerX}px`;
-    ui.sumBadge.style.top = `${badgeY}px`;
+    positionBadge(rx0, ry0, rx1, ry1);
   }
 
   function commitSelection() {
+    // Explicit out-of-board cancel in Hard mode: zero penalty, no slip snap
+    if (drag.isOutsideCancel) {
+      clearDragVisuals();
+      return;
+    }
+
     let sel = drag.selection;
 
     if (!sel || sel.sum !== Engine.TARGET_SUM) {
       const now = performance.now();
-      if (drag.lastExactTen && (now - drag.lastExactTenTs) <= RELEASE_SLIP_MS) {
+      const slipWindowMs = state.hideSum ? HARD_RELEASE_SLIP_MS : RELEASE_SLIP_MS;
+      if (drag.lastExactTen && (now - drag.lastExactTenTs) <= slipWindowMs) {
         const slipDist = Math.hypot(drag.currX - drag.lastExactTenX, drag.currY - drag.lastExactTenY);
-        const maxSlipPx = Math.max(16, layout.cellSize * 0.48);
+        const maxSlipPx = state.hideSum
+          ? Math.max(10, layout.cellSize * 0.3)
+          : Math.max(16, layout.cellSize * 0.48);
         if (slipDist <= maxSlipPx) {
           sel = drag.lastExactTen;
         }
@@ -1680,7 +1776,7 @@
             if (br.right > maxR) maxR = br.right;
             if (br.bottom > maxB) maxB = br.bottom;
 
-            el.classList.remove('is-selected', 'is-match', 'is-over', 'is-golden');
+            el.classList.remove('is-selected', 'is-match', 'is-over', 'is-cancel', 'is-golden');
             el.classList.add('is-empty');
           }
           state.board[idx] = 0;
@@ -1982,12 +2078,16 @@
     drag.active = true;
     drag.pointerId = e.pointerId;
     drag.gridRect = ui.boardGrid.getBoundingClientRect();
+    drag.frameRect = ui.boardFrame.getBoundingClientRect();
     drag.startX = e.clientX;
     drag.startY = e.clientY;
     drag.currX = e.clientX;
     drag.currY = e.clientY;
     drag.selection = null;
     drag.wasExactTen = false;
+    drag.hasMultiSelected = false;
+    drag.isOutsideCancel = false;
+    drag.isReturnCancel = false;
     drag.lastExactTen = null;
     drag.lastExactTenTs = 0;
 
@@ -2030,6 +2130,7 @@
         renderBoardDOM();
       } else if (drag.active) {
         drag.gridRect = ui.boardGrid.getBoundingClientRect();
+        drag.frameRect = ui.boardFrame.getBoundingClientRect();
       }
     }, 60);
   });
