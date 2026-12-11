@@ -481,7 +481,10 @@
           : '아직 이 보드·난이도 기록이 없어요 (클래식/대결 1판 완료 시 자동 저장)';
       } else {
         const aiCfg = Rival.getAiTierConfig(selectedRivalTier);
-        ui.diffNote.innerHTML = `<strong>${aiCfg.label}</strong> (${aiCfg.desc}) · ${scaleCfg.durations[effectiveDiff]}초`;
+        const diffSync = effectiveDiff === 'hard'
+          ? ' · 하드 AI 보정'
+          : (effectiveDiff === 'easy' ? ' · 이지 AI 보정' : '');
+        ui.diffNote.innerHTML = `<strong>${aiCfg.label}</strong> (${aiCfg.desc}) · ${scaleCfg.durations[effectiveDiff]}초${diffSync}`;
       }
     } else if (selectedMode === 'zen') {
       ui.diffNote.innerHTML = `젠 연습 (${scaleCfg.dimsLabel} · <strong>${diffCfg.label}</strong>) · ${effectiveDiff === 'hard' ? '합계 숨김 · 시간 무제한' : '시간 무제한 · 힌트 지원'}`;
@@ -945,6 +948,7 @@
 
   function pulsePip() {
     clearTimeout(pipPulseTimer);
+    ui.rivalPipWrap.classList.remove('is-aiming');
     ui.rivalPipWrap.classList.add('is-pulse');
     pipPulseTimer = setTimeout(() => {
       ui.rivalPipWrap.classList.remove('is-pulse');
@@ -1116,12 +1120,14 @@
     state.lastRunGhostEncoded = '';
     state.leadState = 0;
     state.lastOvertakeSoundTs = 0;
+    ui.rivalPipWrap.classList.remove('is-aiming', 'is-pulse');
 
     if (gameMode === 'versus' && options.rivalConfig) {
       state.rivalConfig = options.rivalConfig;
       state.rival = Rival.createSession({
         type: options.rivalConfig.type,
         tier: options.rivalConfig.tier,
+        difficulty: state.difficulty,
         label: options.rivalConfig.label,
         seed: state.seed,
         rows: state.rows,
@@ -1270,6 +1276,7 @@
     clearHint();
     clearFeverVisuals();
     clearDragVisuals();
+    ui.rivalPipWrap.classList.remove('is-aiming', 'is-pulse');
 
     let versusOutcome = '';
     if (state.rival) {
@@ -1713,10 +1720,6 @@
       const cx = bounds ? (bounds.left + bounds.right) * 0.5 : window.innerWidth * 0.5;
       const cy = bounds ? (bounds.top + bounds.bottom) * 0.5 : window.innerHeight * 0.5;
 
-      // Tuned Rush Arcade Rules:
-      // - 3/4/5+ apples: +2s/+4s/+6s; 2 apples at 3+ combo: +0.5s
-      // - Golden apples: +5s & +5pts + random respawn on alive cell
-      // - 4-combo (4s window): Fever 7s (0.5x timer, 2x score, +1s extend per clear up to 10s)
       if (state.gameMode === 'rush') {
         let multiSec = 0;
         if (cleared >= 5) multiSec = 6.0;
@@ -1745,7 +1748,6 @@
         }
 
         if (state.feverTime > 0) {
-          // 2x base apple score & +1s Fever extension on every clear during Fever
           bonusPts += cleared;
           state.feverTime = Math.min(state.feverMaxDuration, state.feverTime + state.feverExtendSec);
         } else {
@@ -1754,7 +1756,7 @@
             state.feverTime = state.feverDuration;
             state.feverCharge = 0;
             state.feverCount += 1;
-            bonusPts += cleared; // 2x kicks in immediately on trigger
+            bonusPts += cleared;
             Audio.playFeverStart();
             FX.spawnBanner('FEVER TIME! 2x', '#f59e0b', meta.theme);
           }
@@ -2181,6 +2183,7 @@
     clearFeverVisuals();
     clearReviewVisuals();
     clearDragVisuals();
+    ui.rivalPipWrap.classList.remove('is-aiming', 'is-pulse');
     FX.clear();
     syncTitleUI();
     ui.gameoverOverlay.hidden = true;
@@ -2267,6 +2270,7 @@
     state.phase = 'title';
     clearFeverVisuals();
     clearReviewVisuals();
+    ui.rivalPipWrap.classList.remove('is-aiming', 'is-pulse');
     ui.gameoverOverlay.hidden = true;
     syncTitleUI();
     ui.startOverlay.hidden = false;
@@ -2330,7 +2334,11 @@
 
       if (state.rival) {
         const prevFlashCount = state.rival.flashes.length;
+        const prevAim = Boolean(state.rival.aimPreview);
         const evt = state.rival.step(state.elapsed, dt);
+        const hasAim = Boolean(state.rival.aimPreview);
+
+        ui.rivalPipWrap.classList.toggle('is-aiming', hasAim && !ui.rivalPipWrap.classList.contains('is-pulse'));
 
         if (evt) {
           if (evt.cleared > 0) {
@@ -2351,7 +2359,7 @@
           }
         }
 
-        if (evt || prevFlashCount > 0 || state.rival.flashes.length > 0) {
+        if (evt || hasAim || prevAim || prevFlashCount > 0 || state.rival.flashes.length > 0) {
           state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
         }
       }
