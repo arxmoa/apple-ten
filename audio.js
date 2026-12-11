@@ -147,7 +147,58 @@
     }
   }
 
-  // Hard mode wrong-sum penalty buzz (-2s)
+  // Subtle distant pulse when rival clears apples on their board
+  function playRivalClear(count = 2) {
+    const c = ensureContext();
+    if (!c || !master) return;
+    const t = c.currentTime;
+    const base = count >= 3 ? 440 : 349.23;
+
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.12, t + 0.07);
+
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(count >= 3 ? 0.075 : 0.05, t + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t);
+    osc.stop(t + 0.11);
+  }
+
+  // Lead change alert in Versus mode
+  function playOvertake(playerTookLead) {
+    if (playerTookLead) {
+      playMarimbaNote(783.99, 0.14, 0.16, 0);
+      playMarimbaNote(1046.5, 0.16, 0.22, 0.055);
+    } else {
+      playMarimbaNote(493.88, 0.12, 0.16, 0);
+      playMarimbaNote(392.0, 0.13, 0.22, 0.06);
+    }
+  }
+
+  function playVersusEnd(outcome) {
+    if (outcome === 'win') {
+      [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+        playMarimbaNote(n, 0.22, 0.34, i * 0.065);
+      });
+      haptic([16, 22, 16, 22, 32]);
+    } else if (outcome === 'draw') {
+      playMarimbaNote(659.25, 0.18, 0.28, 0);
+      playMarimbaNote(783.99, 0.18, 0.28, 0.08);
+      haptic([18, 24, 18]);
+    } else {
+      [587.33, 523.25, 440.0].forEach((n, i) => {
+        playMarimbaNote(n, 0.18, 0.3, i * 0.09);
+      });
+      haptic([30, 35, 30]);
+    }
+  }
+
   function playMiss() {
     const c = ensureContext();
     if (c && master) {
@@ -234,6 +285,9 @@
     haptic,
     playSnapTen,
     playClear,
+    playRivalClear,
+    playOvertake,
+    playVersusEnd,
     playMiss,
     playHint,
     playReviewStep,

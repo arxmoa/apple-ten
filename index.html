@@ -41,6 +41,27 @@
         <div id="time-fill" class="time-fill"></div>
       </div>
 
+      <!-- Real-Time Versus Tug-of-War & Rival Mini-Board PIP -->
+      <div id="versus-bar" class="versus-bar" hidden aria-label="실시간 라이벌 대결 현황">
+        <div class="versus-main">
+          <div class="versus-head">
+            <span id="versus-me" class="versus-me">나 <strong>0</strong></span>
+            <span id="versus-delta" class="versus-delta">동점</span>
+            <span id="versus-rival" class="versus-rival">중수 AI <strong>0</strong></span>
+          </div>
+          <div class="tug-track" aria-hidden="true">
+            <div id="tug-me" class="tug-me" style="width: 50%"></div>
+            <div class="tug-mid"></div>
+          </div>
+          <div id="versus-feed" class="versus-feed">같은 보드 실시간 대결 중</div>
+        </div>
+
+        <div id="rival-pip-wrap" class="rival-pip-wrap" title="라이벌 실시간 보드">
+          <canvas id="rival-pip" class="rival-pip" aria-label="라이벌 실시간 미니 보드"></canvas>
+          <span class="pip-tag">LIVE</span>
+        </div>
+      </div>
+
       <div id="zen-bar" class="zen-bar" hidden>
         <span id="zen-meta" class="zen-meta">젠 연습 · 힌트 0회</span>
         <div class="zen-actions">
@@ -80,24 +101,45 @@
   <!-- Start Overlay -->
   <div id="start-overlay" class="overlay">
     <div class="card">
-      <div class="eyebrow">MAKE 10 // MULTI-SCALE &amp; SOFT-TOUCH</div>
+      <div class="eyebrow">MAKE 10 // REAL-TIME RIVAL &amp; GHOST</div>
       <h1 class="title">APPLE <span>TEN</span></h1>
       <p id="mode-subtitle" class="subtitle">제한 시간 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.</p>
 
-      <!-- Challenge Link Banner -->
+      <!-- Challenge Link Banner (supports live Friend Ghost) -->
       <div id="challenge-banner" class="challenge-banner" hidden>
         <div class="challenge-head">
-          <span class="challenge-tag">CHALLENGE LINK</span>
+          <span id="challenge-tag" class="challenge-tag">CHALLENGE LINK</span>
           <button id="clear-challenge-btn" class="link-btn" type="button">해제</button>
         </div>
         <div id="challenge-text" class="challenge-text"></div>
       </div>
 
-      <!-- 3 Game Mode Tabs -->
+      <!-- 4 Game Mode Tabs -->
       <div class="mode-tabs" role="tablist" aria-label="게임 모드 선택">
         <button type="button" class="mode-tab is-active" role="tab" data-mode="classic">클래식</button>
+        <button type="button" class="mode-tab" role="tab" data-mode="versus">대결</button>
         <button type="button" class="mode-tab" role="tab" data-mode="daily">데일리</button>
-        <button type="button" class="mode-tab" role="tab" data-mode="zen">젠 연습</button>
+        <button type="button" class="mode-tab" role="tab" data-mode="zen">젠</button>
+      </div>
+
+      <!-- Rival / Ghost Picker (visible in Versus mode) -->
+      <div id="rival-picker" class="picker-row four" role="group" aria-label="대결 상대 선택" hidden>
+        <button type="button" class="option-chip" data-rival="rookie">
+          <span>입문 AI</span>
+          <small>느긋함</small>
+        </button>
+        <button type="button" class="option-chip is-active" data-rival="pro">
+          <span>중수 AI</span>
+          <small>균형형</small>
+        </button>
+        <button type="button" class="option-chip is-hard" data-rival="master">
+          <span>고수 AI</span>
+          <small>고속연쇄</small>
+        </button>
+        <button type="button" class="option-chip is-ghost" data-rival="self">
+          <span>내 고스트</span>
+          <small id="self-ghost-sub">미기록</small>
+        </button>
       </div>
 
       <!-- 3 Board Scale Presets -->
@@ -165,7 +207,20 @@
       <div id="over-eyebrow" class="eyebrow">TIME UP</div>
       <h2 id="over-title" class="over-title">게임 종료</h2>
 
-      <div class="final-score-box">
+      <!-- Versus Matchup Scoreboard -->
+      <div id="versus-result-box" class="versus-result-box" hidden>
+        <div class="vr-side">
+          <span class="stat-label">나</span>
+          <strong id="vr-my-score">0</strong>
+        </div>
+        <div id="vr-badge" class="vr-badge">VS</div>
+        <div class="vr-side">
+          <span id="vr-rival-name" class="stat-label">중수 AI</span>
+          <strong id="vr-rival-score">0</strong>
+        </div>
+      </div>
+
+      <div id="solo-score-box" class="final-score-box">
         <span class="stat-label">FINAL SCORE</span>
         <div id="final-score" class="final-score">0</div>
         <div class="final-badges">
@@ -174,6 +229,8 @@
         </div>
         <div id="final-seed" class="final-seed">클래식 · 10×17 · 노멀 · SEED #------</div>
       </div>
+
+      <div id="versus-seed-line" class="final-seed" hidden></div>
 
       <div class="stat-strip three">
         <div class="stat-box">
@@ -193,7 +250,7 @@
       <button id="review-missed-btn" class="review-entry-btn" type="button" hidden>놓친 조합 복기</button>
 
       <div class="share-row">
-        <button id="copy-challenge-btn" class="share-btn" type="button">도전 링크 복사</button>
+        <button id="copy-challenge-btn" class="share-btn" type="button">고스트 도전 링크 복사</button>
         <button id="over-stats-btn" class="share-btn is-muted" type="button">전적 보기</button>
       </div>
 
@@ -233,12 +290,12 @@
 
       <div class="stat-strip three compact-mb">
         <div class="stat-box">
-          <span class="stat-label">오늘 데일리</span>
-          <strong id="stat-best-daily">0</strong>
+          <span class="stat-label">대결 전적</span>
+          <strong id="stat-versus-record">0승 0패</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-label">젠 최고</span>
-          <strong id="stat-best-zen">0</strong>
+          <span class="stat-label">오늘 데일리</span>
+          <strong id="stat-best-daily">0</strong>
         </div>
         <div class="stat-box">
           <span class="stat-label">총 플레이</span>
@@ -261,6 +318,7 @@
   <script src="./audio.js" defer></script>
   <script src="./fx.js" defer></script>
   <script src="./engine.js" defer></script>
+  <script src="./rival.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>

@@ -4,10 +4,9 @@
   const Engine = window.AppleEngine;
   const Audio = window.AppleAudio;
   const FX = window.AppleFX;
+  const Rival = window.AppleRival;
 
   const STORAGE_KEY = 'apple_ten_v1';
-  // Visual apple is 82% of the cell; 74% core hitbox sits just inside the visible rim
-  // so entering an apple grabs reliably while skimming the generous gap never clips neighbors.
   const CORE_RATIO = 0.74;
   const RELEASE_SLIP_MS = 90;
   const COMBO_WINDOW_MS = 3000;
@@ -24,12 +23,16 @@
       label: '클래식',
       subtitle: '제한 시간 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.',
     },
+    versus: {
+      label: '대결',
+      subtitle: '상대와 <strong>완전히 같은 보드</strong>에서 실시간으로 점수 경쟁을 펼칩니다.',
+    },
     daily: {
       label: '데일리',
       subtitle: '한국 시간(KST) 오늘의 공통 보드로 하루 최고 기록에 도전하세요.',
     },
     zen: {
-      label: '젠 연습',
+      label: '젠',
       subtitle: '시간 제한 없이 여유롭게 연습하고 막히면 <strong>힌트</strong>를 확인하세요.',
     },
   };
@@ -45,6 +48,14 @@
     hudTarget: document.getElementById('hud-target'),
     timeTrack: document.getElementById('time-track'),
     timeFill: document.getElementById('time-fill'),
+    versusBar: document.getElementById('versus-bar'),
+    versusMe: document.getElementById('versus-me'),
+    versusDelta: document.getElementById('versus-delta'),
+    versusRival: document.getElementById('versus-rival'),
+    tugMe: document.getElementById('tug-me'),
+    versusFeed: document.getElementById('versus-feed'),
+    rivalPipWrap: document.getElementById('rival-pip-wrap'),
+    rivalPip: document.getElementById('rival-pip'),
     zenBar: document.getElementById('zen-bar'),
     zenMeta: document.getElementById('zen-meta'),
     hintBtn: document.getElementById('hint-btn'),
@@ -71,9 +82,13 @@
     startOverlay: document.getElementById('start-overlay'),
     modeSubtitle: document.getElementById('mode-subtitle'),
     challengeBanner: document.getElementById('challenge-banner'),
+    challengeTag: document.getElementById('challenge-tag'),
     challengeText: document.getElementById('challenge-text'),
     clearChallengeBtn: document.getElementById('clear-challenge-btn'),
     modeTabs: Array.from(document.querySelectorAll('.mode-tab')),
+    rivalPicker: document.getElementById('rival-picker'),
+    rivalChips: Array.from(document.querySelectorAll('[data-rival]')),
+    selfGhostSub: document.getElementById('self-ghost-sub'),
     scalePicker: document.getElementById('scale-picker'),
     scaleChips: Array.from(document.querySelectorAll('[data-scale]')),
     diffPicker: document.getElementById('diff-picker'),
@@ -94,10 +109,17 @@
     gameoverOverlay: document.getElementById('gameover-overlay'),
     overEyebrow: document.getElementById('over-eyebrow'),
     overTitle: document.getElementById('over-title'),
+    versusResultBox: document.getElementById('versus-result-box'),
+    vrMyScore: document.getElementById('vr-my-score'),
+    vrBadge: document.getElementById('vr-badge'),
+    vrRivalName: document.getElementById('vr-rival-name'),
+    vrRivalScore: document.getElementById('vr-rival-score'),
+    soloScoreBox: document.getElementById('solo-score-box'),
     finalScore: document.getElementById('final-score'),
     newBestPill: document.getElementById('new-best-pill'),
     challengeResultPill: document.getElementById('challenge-result-pill'),
     finalSeed: document.getElementById('final-seed'),
+    versusSeedLine: document.getElementById('versus-seed-line'),
     finalRate: document.getElementById('final-rate'),
     finalCombo: document.getElementById('final-combo'),
     finalMaxClear: document.getElementById('final-max-clear'),
@@ -113,8 +135,8 @@
     statBestMini: document.getElementById('stat-best-mini'),
     statBestCompact: document.getElementById('stat-best-compact'),
     statBestClassic: document.getElementById('stat-best-classic'),
+    statVersusRecord: document.getElementById('stat-versus-record'),
     statBestDaily: document.getElementById('stat-best-daily'),
-    statBestZen: document.getElementById('stat-best-zen'),
     statTotalGames: document.getElementById('stat-total-games'),
     statTotalApples: document.getElementById('stat-total-apples'),
     clearHistoryBtn: document.getElementById('clear-history-btn'),
@@ -125,13 +147,17 @@
 
   let meta = loadMeta();
   let activeChallenge = parseChallengeParams();
-  let selectedMode = activeChallenge.hasChallenge ? 'classic' : meta.lastMode;
+  let selectedMode = activeChallenge.hasChallenge
+    ? (activeChallenge.ghostMoves ? 'versus' : 'classic')
+    : meta.lastMode;
   let selectedScale = activeChallenge.hasChallenge ? activeChallenge.scale : meta.scale;
   let selectedDifficulty = activeChallenge.hasChallenge ? activeChallenge.difficulty : meta.difficulty;
+  let selectedRivalTier = meta.rivalTier;
   let clearHistoryArmed = false;
   let clearHistoryTimer = null;
   let toastTimer = null;
   let penaltyAnimTimer = null;
+  let pipPulseTimer = null;
 
   Audio.setMuted(meta.muted);
 
@@ -148,6 +174,8 @@
         dailyAllTime: 0,
         zen: 0,
       },
+      versusRecord: { wins: 0, draws: 0, losses: 0 },
+      ghosts: {},
       dailyBest: { date: today, score: 0 },
       totalGames: 0,
       totalApples: 0,
@@ -157,18 +185,19 @@
       lastMode: 'classic',
       scale: 'classic',
       difficulty: 'normal',
+      rivalTier: 'pro',
     };
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
       const p = JSON.parse(raw);
       const validTheme = THEMES.some((t) => t.id === p.theme) ? p.theme : 'cream';
-      const validMode = ['classic', 'daily', 'zen'].includes(p.lastMode) ? p.lastMode : 'classic';
+      const validMode = ['classic', 'versus', 'daily', 'zen'].includes(p.lastMode) ? p.lastMode : 'classic';
       const validScale = Engine.normalizeScale(p.scale);
       const validDiff = Engine.normalizeDifficulty(p.difficulty);
+      const validTier = Rival.normalizeTier(p.rivalTier);
 
       const bsd = Object.assign({}, defaults.bestByScaleDiff, p.bestByScaleDiff || {});
-      // Migrate legacy classic difficulty bests seamlessly
       bsd.classic_easy = Math.max(bsd.classic_easy, Number(p.bestByMode && p.bestByMode.classicEasy) || 0);
       bsd.classic_normal = Math.max(
         bsd.classic_normal,
@@ -178,7 +207,9 @@
       );
       bsd.classic_hard = Math.max(bsd.classic_hard, Number(p.bestByMode && p.bestByMode.classicHard) || 0);
 
+      const vr = p.versusRecord && typeof p.versusRecord === 'object' ? p.versusRecord : {};
       const dailyObj = p.dailyBest && typeof p.dailyBest === 'object' ? p.dailyBest : { date: today, score: 0 };
+
       return {
         bestScore: bsd.classic_normal,
         bestByScaleDiff: bsd,
@@ -186,6 +217,12 @@
           dailyAllTime: Number(p.bestByMode && p.bestByMode.dailyAllTime) || 0,
           zen: Number(p.bestByMode && p.bestByMode.zen) || 0,
         },
+        versusRecord: {
+          wins: Number(vr.wins) || 0,
+          draws: Number(vr.draws) || 0,
+          losses: Number(vr.losses) || 0,
+        },
+        ghosts: p.ghosts && typeof p.ghosts === 'object' ? p.ghosts : {},
         dailyBest: {
           date: typeof dailyObj.date === 'string' ? dailyObj.date : today,
           score: Number(dailyObj.score) || 0,
@@ -198,6 +235,7 @@
         lastMode: validMode,
         scale: validScale,
         difficulty: validDiff,
+        rivalTier: validTier,
       };
     } catch {
       return defaults;
@@ -235,12 +273,23 @@
     );
   }
 
+  function getSavedSelfGhost(scaleId, diffId) {
+    const key = getScaleDiffKey(scaleId, diffId);
+    const g = meta.ghosts && meta.ghosts[key];
+    if (!g || !g.encoded || !g.seed) return null;
+    const sc = Engine.getScaleConfig(scaleId);
+    const decoded = Rival.decodeGhost(g.encoded, sc.rows, sc.cols);
+    if (!decoded) return null;
+    return { ...g, moves: decoded };
+  }
+
   function parseChallengeParams() {
     try {
       const params = new URLSearchParams(window.location.search);
       let rawSeed = Engine.sanitizeSeed(params.get('seed'));
       let diffParam = params.get('diff');
       const scaleParam = params.get('scale');
+      const ghostParam = params.get('ghost') || '';
 
       if (!diffParam && /^[ENH]-/.test(rawSeed)) {
         diffParam = rawSeed[0];
@@ -249,21 +298,36 @@
 
       const difficulty = Engine.normalizeDifficulty(diffParam);
       const scale = Engine.normalizeScale(scaleParam);
+      const scaleCfg = Engine.getScaleConfig(scale);
       const rawTarget = Number(params.get('target'));
       const targetScore = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.floor(rawTarget) : 0;
+      const ghostMoves = rawSeed && ghostParam
+        ? Rival.decodeGhost(ghostParam, scaleCfg.rows, scaleCfg.cols)
+        : null;
+
       return {
         hasChallenge: Boolean(rawSeed),
         seed: rawSeed,
         difficulty,
         scale,
         targetScore,
+        ghostEncoded: ghostMoves ? ghostParam : '',
+        ghostMoves,
       };
     } catch {
-      return { hasChallenge: false, seed: '', difficulty: 'normal', scale: 'classic', targetScore: 0 };
+      return {
+        hasChallenge: false,
+        seed: '',
+        difficulty: 'normal',
+        scale: 'classic',
+        targetScore: 0,
+        ghostEncoded: '',
+        ghostMoves: null,
+      };
     }
   }
 
-  function buildChallengeUrl(seed, difficulty, scale, score = 0) {
+  function buildChallengeUrl(seed, difficulty, scale, score = 0, ghostEncoded = '') {
     const cleanSeed = Engine.sanitizeSeed(seed) || Engine.generateSeed();
     const cleanDiff = Engine.normalizeDifficulty(difficulty);
     const cleanScale = Engine.normalizeScale(scale);
@@ -273,6 +337,9 @@
     if (cleanScale !== 'classic') params.set('scale', cleanScale);
     if (cleanDiff !== 'normal') params.set('diff', cleanDiff);
     if (score > 0) params.set('target', String(Math.floor(score)));
+    if (ghostEncoded && ghostEncoded.length <= 1200) {
+      params.set('ghost', ghostEncoded);
+    }
     return `${base}?${params.toString()}`;
   }
 
@@ -295,6 +362,9 @@
       chip.classList.toggle('is-active', chip.dataset.themeChoice === found.id);
     });
     saveMeta();
+    if (state.rival) {
+      state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
+    }
   }
 
   function cycleTheme() {
@@ -327,10 +397,12 @@
     const today = Engine.getKstDateString();
     const modeInfo = MODE_META[selectedMode] || MODE_META.classic;
     const isDaily = selectedMode === 'daily';
+    const isVersus = selectedMode === 'versus';
     const effectiveScale = isDaily ? 'classic' : selectedScale;
     const effectiveDiff = isDaily ? 'normal' : selectedDifficulty;
     const scaleCfg = Engine.getScaleConfig(effectiveScale);
     const diffCfg = Engine.getDifficultyConfig(effectiveDiff);
+    const selfGhost = getSavedSelfGhost(effectiveScale, effectiveDiff);
 
     ui.modeTabs.forEach((tab) => {
       const isAct = tab.dataset.mode === selectedMode;
@@ -338,17 +410,28 @@
       tab.setAttribute('aria-selected', String(isAct));
     });
 
-    ui.scalePicker.classList.toggle('is-locked', isDaily);
+    // Rival picker only in Versus mode (unless an incoming Friend Ghost challenge overrides)
+    const hasFriendGhost = activeChallenge.hasChallenge && Boolean(activeChallenge.ghostMoves);
+    ui.rivalPicker.hidden = !isVersus || hasFriendGhost;
+    ui.rivalChips.forEach((chip) => {
+      const tier = chip.dataset.rival;
+      chip.classList.toggle('is-active', tier === selectedRivalTier);
+      if (tier === 'self') {
+        chip.classList.toggle('is-empty-ghost', !selfGhost);
+      }
+    });
+    ui.selfGhostSub.textContent = selfGhost ? `${selfGhost.score}점` : '미기록';
+
+    ui.scalePicker.classList.toggle('is-locked', isDaily || hasFriendGhost);
     ui.scaleChips.forEach((chip) => {
       chip.classList.toggle('is-active', chip.dataset.scale === effectiveScale);
     });
 
-    ui.diffPicker.classList.toggle('is-locked', isDaily);
+    ui.diffPicker.classList.toggle('is-locked', isDaily || hasFriendGhost);
     ui.diffChips.forEach((chip) => {
       chip.classList.toggle('is-active', chip.dataset.diff === effectiveDiff);
     });
 
-    // Update difficulty chip durations dynamically for chosen board scale
     ui.diffTimeEasy.textContent = `${scaleCfg.durations.easy}초`;
     ui.diffTimeNormal.textContent = `${scaleCfg.durations.normal}초`;
     ui.diffTimeHard.textContent = `${scaleCfg.durations.hard}초·암산`;
@@ -356,6 +439,17 @@
     ui.modeSubtitle.innerHTML = modeInfo.subtitle;
     if (isDaily) {
       ui.diffNote.innerHTML = '데일리 모드는 전원 동일 조건(<strong>10×17 · 노멀 120초</strong>)으로 고정됩니다';
+    } else if (isVersus) {
+      if (hasFriendGhost) {
+        ui.diffNote.innerHTML = '친구 고스트와 <strong>동일 보드 실시간 레이스</strong>를 진행합니다';
+      } else if (selectedRivalTier === 'self') {
+        ui.diffNote.innerHTML = selfGhost
+          ? `내 최고 기록(<strong>${selfGhost.score}점 · #${selfGhost.seed}</strong>) 고스트와 실시간 대결`
+          : '아직 이 보드·난이도 기록이 없어요 (클래식/대결 1판 완료 시 자동 저장)';
+      } else {
+        const aiCfg = Rival.getAiTierConfig(selectedRivalTier);
+        ui.diffNote.innerHTML = `<strong>${aiCfg.label}</strong> (${aiCfg.desc}) · ${scaleCfg.durations[effectiveDiff]}초`;
+      }
     } else if (selectedMode === 'zen') {
       ui.diffNote.innerHTML = `젠 연습 (${scaleCfg.dimsLabel} · <strong>${diffCfg.label}</strong>) · ${effectiveDiff === 'hard' ? '합계 숨김 · 시간 무제한' : '시간 무제한 · 힌트 지원'}`;
     } else {
@@ -367,6 +461,12 @@
       ui.bestScore.textContent = `${getTodayDailyBest()}/170`;
       ui.secondStatLabel.textContent = 'KST DATE';
       ui.layoutLabel.textContent = today;
+    } else if (isVersus) {
+      const vr = meta.versusRecord;
+      ui.bestLabel.textContent = 'VERSUS RECORD';
+      ui.bestScore.textContent = `${vr.wins}승 ${vr.draws}무 ${vr.losses}패`;
+      ui.secondStatLabel.textContent = 'BOARD';
+      ui.layoutLabel.textContent = formatBoardLayoutLabel(scaleCfg);
     } else if (selectedMode === 'zen') {
       ui.bestLabel.textContent = 'ZEN BEST';
       ui.bestScore.textContent = String(meta.bestByMode.zen);
@@ -383,26 +483,31 @@
       const chScale = Engine.getScaleConfig(activeChallenge.scale);
       const chDiff = Engine.getDifficultyConfig(activeChallenge.difficulty);
       ui.challengeBanner.hidden = false;
+      ui.challengeBanner.classList.toggle('is-ghost', hasFriendGhost);
+      ui.challengeTag.textContent = hasFriendGhost ? 'LIVE FRIEND GHOST' : 'CHALLENGE LINK';
       const targetPart = activeChallenge.targetScore > 0
         ? ` · 목표 ${activeChallenge.targetScore}점`
         : '';
-      ui.challengeText.textContent = `#${activeChallenge.seed} · ${chScale.dimsLabel} · ${chDiff.label}${targetPart}`;
-      ui.startBtn.textContent = '도전 시작';
+      const ghostSuffix = hasFriendGhost ? ' · 실시간 고스트 동시 대결' : '';
+      ui.challengeText.textContent = `#${activeChallenge.seed} · ${chScale.dimsLabel} · ${chDiff.label}${targetPart}${ghostSuffix}`;
+      ui.startBtn.textContent = hasFriendGhost ? '친구 고스트와 대결 시작' : '도전 시작';
     } else {
       ui.challengeBanner.hidden = true;
-      ui.startBtn.textContent = isDaily ? `오늘(${today.slice(5)}) 플레이` : 'PLAY';
+      if (isDaily) ui.startBtn.textContent = `오늘(${today.slice(5)}) 플레이`;
+      else if (isVersus) ui.startBtn.textContent = '실시간 대결 시작';
+      else ui.startBtn.textContent = 'PLAY';
     }
   }
 
   // Runtime state
   let state = {
     phase: 'title', // 'title' | 'playing' | 'gameover' | 'review'
-    gameMode: 'classic', // 'classic' | 'daily' | 'zen'
-    scale: 'classic', // 'mini' | 'compact' | 'classic'
+    gameMode: 'classic', // 'classic' | 'versus' | 'daily' | 'zen'
+    scale: 'classic',
     rows: 17,
     cols: 10,
     totalCells: 170,
-    difficulty: 'normal', // 'easy' | 'normal' | 'hard'
+    difficulty: 'normal',
     duration: 120,
     hideSum: false,
     penaltySec: 0,
@@ -426,6 +531,14 @@
     activeHint: null,
     missedMoves: [],
     reviewIdx: 0,
+
+    // Recorder & Rival state
+    recorder: null,
+    lastRunGhostEncoded: '',
+    rival: null,
+    rivalConfig: null, // stored for same-seed rematch
+    leadState: 0, // -1 trailing, 0 tied, 1 leading
+    lastOvertakeSoundTs: 0,
   };
 
   let layout = {
@@ -439,7 +552,6 @@
   let cellEls = [];
   let highlightedIndices = [];
 
-  // Active pointer drag state with 90ms exact-10 release slip buffer
   let drag = {
     active: false,
     pointerId: null,
@@ -475,7 +587,7 @@
 
     const rect = ui.boardStage.getBoundingClientRect();
     const availW = Math.max(200, rect.width - 14);
-    const availH = Math.max(200, rect.height - 14);
+    const availH = Math.max(180, rect.height - 14);
 
     const portraitCell = Math.min(
       (availW - (cols - 1) * gap) / cols,
@@ -490,12 +602,12 @@
     const viewCols = isTransposed ? rows : cols;
     const viewRows = isTransposed ? cols : rows;
     const rawCell = isTransposed ? landscapeCell : portraitCell;
-    const cellSize = clamp(Math.floor(rawCell), 18, 64);
+    const cellSize = clamp(Math.floor(rawCell), 16, 64);
 
     layout = { isTransposed, viewRows, viewCols, cellSize, gap };
 
     ui.boardGrid.style.setProperty('--cell-size', `${cellSize}px`);
-    ui.boardGrid.style.setProperty('--cell-font', `${Math.max(12, Math.floor(cellSize * 0.49))}px`);
+    ui.boardGrid.style.setProperty('--cell-font', `${Math.max(11, Math.floor(cellSize * 0.49))}px`);
     ui.boardGrid.style.gap = `${gap}px`;
     ui.boardGrid.style.gridTemplateColumns = `repeat(${viewCols}, ${cellSize}px)`;
     ui.boardGrid.style.gridTemplateRows = `repeat(${viewRows}, ${cellSize}px)`;
@@ -503,6 +615,10 @@
     if (selectedMode !== 'daily') {
       const titleScaleCfg = Engine.getScaleConfig(selectedScale);
       ui.layoutLabel.textContent = formatBoardLayoutLabel(titleScaleCfg);
+    }
+
+    if (state.rival) {
+      state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
     }
 
     if (state.phase === 'review') {
@@ -674,6 +790,58 @@
     }
   }
 
+  function setVersusFeed(text, isAlert = false) {
+    ui.versusFeed.textContent = text;
+    ui.versusFeed.classList.toggle('is-alert', isAlert);
+  }
+
+  function pulsePip() {
+    clearTimeout(pipPulseTimer);
+    ui.rivalPipWrap.classList.add('is-pulse');
+    pipPulseTimer = setTimeout(() => {
+      ui.rivalPipWrap.classList.remove('is-pulse');
+    }, 380);
+  }
+
+  function updateVersusHud(checkLeadChange = false) {
+    const rv = state.rival;
+    if (!rv) return;
+
+    const myS = state.score;
+    const rvS = rv.score;
+    const diff = myS - rvS;
+
+    ui.versusMe.innerHTML = `나 <strong>${myS}</strong>`;
+    ui.versusRival.innerHTML = `${rv.label} <strong>${rvS}</strong>`;
+
+    ui.versusDelta.classList.toggle('is-lead', diff > 0);
+    ui.versusDelta.classList.toggle('is-trail', diff < 0);
+    if (diff > 0) ui.versusDelta.textContent = `+${diff} 리드`;
+    else if (diff < 0) ui.versusDelta.textContent = `${diff} 추격`;
+    else ui.versusDelta.textContent = '동점';
+
+    // Responsive tug-of-war bar centered at 50%
+    const maxSwing = Math.max(24, Math.round(state.totalCells * 0.25));
+    const ratio = clamp(50 + (diff / maxSwing) * 44, 6, 94);
+    ui.tugMe.style.width = `${ratio}%`;
+
+    if (checkLeadChange) {
+      const nextLead = diff > 0 ? 1 : (diff < 0 ? -1 : 0);
+      const now = performance.now();
+      if (state.leadState !== 0 && nextLead !== 0 && nextLead !== state.leadState) {
+        if (now - state.lastOvertakeSoundTs > 2200) {
+          state.lastOvertakeSoundTs = now;
+          Audio.playOvertake(nextLead > 0);
+          setVersusFeed(
+            nextLead > 0 ? '역전 성공! 리드를 지키세요!' : `${rv.label}에게 역전당했어요!`,
+            true
+          );
+        }
+      }
+      if (nextLead !== 0) state.leadState = nextLead;
+    }
+  }
+
   function initBoard(options = {}) {
     const gameMode = options.gameMode || 'classic';
     const scale = gameMode === 'daily'
@@ -714,11 +882,36 @@
     state.lastClearTs = 0;
     state.timeLeft = duration;
     state.elapsed = 0;
+    state.lastTickTs = 0;
     state.lastUrgentSec = 11;
     state.hintsUsed = 0;
     state.activeHint = null;
     state.missedMoves = [];
     state.reviewIdx = 0;
+
+    state.recorder = gameMode !== 'zen' ? Rival.createRecorder(state.cols) : null;
+    state.lastRunGhostEncoded = '';
+    state.leadState = 0;
+    state.lastOvertakeSoundTs = 0;
+
+    // Setup Rival Session for Versus Mode
+    if (gameMode === 'versus' && options.rivalConfig) {
+      state.rivalConfig = options.rivalConfig;
+      state.rival = Rival.createSession({
+        type: options.rivalConfig.type,
+        tier: options.rivalConfig.tier,
+        label: options.rivalConfig.label,
+        seed: state.seed,
+        rows: state.rows,
+        cols: state.cols,
+        initialBoard: state.board,
+        ghostMoves: options.rivalConfig.ghostMoves || null,
+      });
+      setVersusFeed(`${state.rival.label}와 같은 보드 실시간 대결!`, false);
+    } else {
+      state.rival = null;
+      state.rivalConfig = null;
+    }
 
     FX.clear();
     clearHint();
@@ -728,10 +921,16 @@
     const isZen = gameMode === 'zen';
     ui.timeTrack.hidden = isZen;
     ui.zenBar.hidden = !isZen;
+    ui.versusBar.hidden = !state.rival;
 
+    // Must compute layout AFTER showing/hiding versusBar so boardStage height is exact
     computeLayout();
     renderBoardDOM();
     updateHud();
+    if (state.rival) {
+      updateVersusHud(false);
+      state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
+    }
   }
 
   function startGame(options = {}) {
@@ -745,16 +944,39 @@
     Audio.playStart();
   }
 
-  function recordRunToHistory(reason) {
+  function recordRunToHistory(reason, versusOutcome) {
     const isDaily = state.gameMode === 'daily';
     const today = state.dailyDate || Engine.getKstDateString();
+    const encodedGhost = state.recorder ? state.recorder.encode() : '';
+    state.lastRunGhostEncoded = encodedGhost;
+
     let isNewBest = false;
 
-    if (state.gameMode === 'classic') {
+    if (state.gameMode === 'classic' || state.gameMode === 'versus') {
       const key = getScaleDiffKey(state.scale, state.difficulty);
       if (state.score > (meta.bestByScaleDiff[key] || 0)) {
         meta.bestByScaleDiff[key] = state.score;
         isNewBest = true;
+        // Save personal best ghost automatically for future self-ghost races
+        if (encodedGhost) {
+          meta.ghosts[key] = {
+            seed: state.seed,
+            score: state.score,
+            scale: state.scale,
+            difficulty: state.difficulty,
+            encoded: encodedGhost,
+            playedAt: new Date().toISOString(),
+          };
+        }
+      } else if (encodedGhost && !meta.ghosts[key] && state.score > 0) {
+        meta.ghosts[key] = {
+          seed: state.seed,
+          score: state.score,
+          scale: state.scale,
+          difficulty: state.difficulty,
+          encoded: encodedGhost,
+          playedAt: new Date().toISOString(),
+        };
       }
     } else if (isDaily) {
       if (meta.dailyBest.date !== today) {
@@ -774,6 +996,12 @@
       }
     }
 
+    if (state.gameMode === 'versus' && versusOutcome) {
+      if (versusOutcome === 'win') meta.versusRecord.wins += 1;
+      else if (versusOutcome === 'draw') meta.versusRecord.draws += 1;
+      else meta.versusRecord.losses += 1;
+    }
+
     meta.totalGames += 1;
     meta.totalApples += state.score;
 
@@ -785,6 +1013,9 @@
       difficulty: state.difficulty,
       seed: state.seed,
       score: state.score,
+      rivalLabel: state.rival ? state.rival.label : '',
+      rivalScore: state.rival ? state.rival.score : null,
+      versusOutcome: versusOutcome || '',
       maxClear: state.maxClear,
       maxCombo: state.maxCombo,
       timeLeft: state.gameMode === 'zen' ? null : Number(state.timeLeft.toFixed(1)),
@@ -807,49 +1038,97 @@
     state.phase = 'gameover';
     clearHint();
     clearDragVisuals();
-    Audio.playGameOver(reason);
+
+    // Fairly simulate remaining match time for Rival if player ended early (deadlock/perfect)
+    let versusOutcome = '';
+    if (state.rival) {
+      state.rival.fastForwardTo(state.duration);
+      state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
+      updateVersusHud(false);
+
+      if (state.score > state.rival.score) versusOutcome = 'win';
+      else if (state.score < state.rival.score) versusOutcome = 'lose';
+      else versusOutcome = 'draw';
+
+      Audio.playVersusEnd(versusOutcome);
+    } else {
+      Audio.playGameOver(reason);
+    }
 
     state.missedMoves = state.validMoves > 0 ? state.analyzer.getTopMissedMoves(8) : [];
     state.reviewIdx = 0;
 
-    const isNewBest = recordRunToHistory(reason);
+    const isNewBest = recordRunToHistory(reason, versusOutcome);
     syncTitleUI();
-
-    if (reason === 'perfect') {
-      ui.overEyebrow.textContent = 'ALL CLEAR';
-      ui.overTitle.textContent = `PERFECT ${state.totalCells}!`;
-    } else if (reason === 'deadlock') {
-      ui.overEyebrow.textContent = 'NO MOVES LEFT';
-      ui.overTitle.textContent = '더 이상 조합 없음';
-    } else if (reason === 'manual') {
-      ui.overEyebrow.textContent = 'ZEN COMPLETE';
-      ui.overTitle.textContent = '연습 종료';
-    } else {
-      ui.overEyebrow.textContent = 'TIME UP';
-      ui.overTitle.textContent = '시간 종료';
-    }
-
-    ui.finalScore.textContent = String(state.score);
-    ui.newBestPill.hidden = !isNewBest;
-
-    if (state.targetScore > 0) {
-      const beaten = state.score > state.targetScore;
-      ui.challengeResultPill.hidden = false;
-      ui.challengeResultPill.classList.toggle('is-win', beaten);
-      ui.challengeResultPill.classList.toggle('is-miss', !beaten);
-      ui.challengeResultPill.textContent = beaten
-        ? `도전 성공 (+${state.score - state.targetScore})`
-        : `목표까지 -${state.targetScore - state.score}`;
-    } else {
-      ui.challengeResultPill.hidden = true;
-    }
 
     const modeName = MODE_META[state.gameMode].label;
     const scaleCfg = Engine.getScaleConfig(state.scale);
     const diffLabel = Engine.getDifficultyConfig(state.difficulty).label;
-    ui.finalSeed.textContent = state.gameMode === 'daily'
+    const seedLine = state.gameMode === 'daily'
       ? `데일리 · 10×17 · SEED #${state.seed}`
       : `${modeName} · ${scaleCfg.dimsLabel} · ${diffLabel} · SEED #${state.seed}`;
+
+    if (state.rival) {
+      ui.versusResultBox.hidden = false;
+      ui.soloScoreBox.hidden = true;
+      ui.versusSeedLine.hidden = false;
+      ui.versusSeedLine.textContent = seedLine + (isNewBest ? ' · NEW BEST!' : '');
+
+      ui.versusResultBox.classList.toggle('is-win', versusOutcome === 'win');
+      ui.versusResultBox.classList.toggle('is-lose', versusOutcome === 'lose');
+      ui.vrMyScore.textContent = String(state.score);
+      ui.vrRivalName.textContent = state.rival.label;
+      ui.vrRivalScore.textContent = String(state.rival.score);
+
+      if (versusOutcome === 'win') {
+        ui.overEyebrow.textContent = 'VERSUS VICTORY';
+        ui.overTitle.textContent = `${state.rival.label} 격파!`;
+        ui.vrBadge.textContent = `+${state.score - state.rival.score} WIN`;
+      } else if (versusOutcome === 'draw') {
+        ui.overEyebrow.textContent = 'VERSUS DRAW';
+        ui.overTitle.textContent = '치열한 무승부!';
+        ui.vrBadge.textContent = 'DRAW';
+      } else {
+        ui.overEyebrow.textContent = 'VERSUS DEFEAT';
+        ui.overTitle.textContent = `${state.rival.label} 승리`;
+        ui.vrBadge.textContent = `-${state.rival.score - state.score}`;
+      }
+    } else {
+      ui.versusResultBox.hidden = true;
+      ui.soloScoreBox.hidden = false;
+      ui.versusSeedLine.hidden = true;
+
+      if (reason === 'perfect') {
+        ui.overEyebrow.textContent = 'ALL CLEAR';
+        ui.overTitle.textContent = `PERFECT ${state.totalCells}!`;
+      } else if (reason === 'deadlock') {
+        ui.overEyebrow.textContent = 'NO MOVES LEFT';
+        ui.overTitle.textContent = '더 이상 조합 없음';
+      } else if (reason === 'manual') {
+        ui.overEyebrow.textContent = 'ZEN COMPLETE';
+        ui.overTitle.textContent = '연습 종료';
+      } else {
+        ui.overEyebrow.textContent = 'TIME UP';
+        ui.overTitle.textContent = '시간 종료';
+      }
+
+      ui.finalScore.textContent = String(state.score);
+      ui.newBestPill.hidden = !isNewBest;
+
+      if (state.targetScore > 0) {
+        const beaten = state.score > state.targetScore;
+        ui.challengeResultPill.hidden = false;
+        ui.challengeResultPill.classList.toggle('is-win', beaten);
+        ui.challengeResultPill.classList.toggle('is-miss', !beaten);
+        ui.challengeResultPill.textContent = beaten
+          ? `도전 성공 (+${state.score - state.targetScore})`
+          : `목표까지 -${state.targetScore - state.score}`;
+      } else {
+        ui.challengeResultPill.hidden = true;
+      }
+
+      ui.finalSeed.textContent = seedLine;
+    }
 
     ui.finalRate.textContent = `${Math.round((state.score / state.totalCells) * 100)}%`;
     ui.finalCombo.textContent = `x${state.maxCombo}`;
@@ -863,8 +1142,21 @@
       ui.reviewMissedBtn.hidden = true;
     }
 
-    ui.retryNewBtn.textContent = state.gameMode === 'daily' ? '오늘 보드 재도전' : '새 보드로 다시';
-    ui.retrySameBtn.hidden = state.gameMode === 'daily';
+    ui.copyChallengeBtn.textContent = state.lastRunGhostEncoded
+      ? '고스트 도전 링크 복사'
+      : '도전 링크 복사';
+
+    if (state.gameMode === 'daily') {
+      ui.retryNewBtn.textContent = '오늘 보드 재도전';
+      ui.retrySameBtn.hidden = true;
+    } else if (state.gameMode === 'versus') {
+      const isGhostRace = state.rivalConfig && state.rivalConfig.type === 'ghost';
+      ui.retryNewBtn.textContent = isGhostRace ? '같은 고스트 재대결' : '새 보드 대결';
+      ui.retrySameBtn.hidden = isGhostRace;
+    } else {
+      ui.retryNewBtn.textContent = '새 보드로 다시';
+      ui.retrySameBtn.hidden = false;
+    }
 
     ui.gameoverOverlay.hidden = false;
   }
@@ -904,7 +1196,7 @@
       ui.hudCombo.hidden = true;
     }
 
-    if (state.targetScore > 0) {
+    if (state.targetScore > 0 && !state.rival) {
       const beaten = state.score > state.targetScore;
       ui.hudTarget.hidden = false;
       ui.hudTarget.classList.toggle('is-beaten', beaten);
@@ -914,7 +1206,7 @@
     }
   }
 
-  // O(1) 74% Inner Core Selection Math (aligns tightly to 82% visual apple rim)
+  // O(1) 74% Inner Core Selection Math
   function computeCoreSelection(rx0, ry0, rx1, ry1) {
     const rect = drag.gridRect;
     const step = layout.cellSize + layout.gap;
@@ -1008,7 +1300,6 @@
       return;
     }
 
-    // Record exact-10 snapshot for 90ms thumb release slip forgiveness
     if (sel.sum === Engine.TARGET_SUM) {
       drag.lastExactTen = sel;
       drag.lastExactTenTs = performance.now();
@@ -1016,7 +1307,6 @@
       drag.lastExactTenY = drag.currY;
     }
 
-    // Hard mode: mental math (no sum badge, no green/red giveaway while dragging)
     if (state.hideSum) {
       drag.wasExactTen = false;
       ui.dragBox.classList.remove('is-match', 'is-over');
@@ -1081,7 +1371,6 @@
   function commitSelection() {
     let sel = drag.selection;
 
-    // 90ms exact-10 release slip forgiveness: prevents thumb lift-off jitter from cancelling a hit
     if (!sel || sel.sum !== Engine.TARGET_SUM) {
       const now = performance.now();
       if (drag.lastExactTen && (now - drag.lastExactTenTs) <= RELEASE_SLIP_MS) {
@@ -1150,6 +1439,10 @@
     if (cleared > 0) {
       clearHint();
 
+      if (state.recorder) {
+        state.recorder.record(state.elapsed, sel.cr1, sel.cc1, sel.cr2, sel.cc2);
+      }
+
       const now = performance.now();
       if (state.lastClearTs > 0 && now - state.lastClearTs <= COMBO_WINDOW_MS) {
         state.combo += 1;
@@ -1172,6 +1465,9 @@
       const scan = state.analyzer.scanValidMoves();
       state.validMoves = scan.count;
       updateHud(now);
+      if (state.rival) {
+        updateVersusHud(true);
+      }
 
       if (state.score >= state.totalCells) {
         endGame('perfect');
@@ -1186,8 +1482,9 @@
     ui.statBestMini.textContent = `${getScaleOverallBest('mini')}/60`;
     ui.statBestCompact.textContent = `${getScaleOverallBest('compact')}/104`;
     ui.statBestClassic.textContent = `${getScaleOverallBest('classic')}/170`;
+    const vr = meta.versusRecord;
+    ui.statVersusRecord.textContent = `${vr.wins}승 ${vr.losses}패`;
     ui.statBestDaily.textContent = String(getTodayDailyBest());
-    ui.statBestZen.textContent = String(meta.bestByMode.zen);
     ui.statTotalGames.textContent = `${meta.totalGames}판`;
     ui.statTotalApples.textContent = meta.totalApples.toLocaleString();
 
@@ -1203,12 +1500,20 @@
         const scaleCfg = Engine.getScaleConfig(scaleId);
         const diffId = Engine.normalizeDifficulty(item.difficulty);
         const diffLabel = Engine.getDifficultyConfig(diffId).shortLabel;
-        const modeCls = item.mode === 'daily' ? ' is-daily' : (item.mode === 'zen' ? ' is-zen' : '');
+        const modeCls = item.mode === 'daily'
+          ? ' is-daily'
+          : (item.mode === 'zen' ? ' is-zen' : (item.mode === 'versus' ? ' is-versus' : ''));
         const scaleBadge = item.mode !== 'daily'
           ? `<span class="history-mode">${scaleCfg.dimsLabel}</span>`
           : '';
+        const outcomeBadge = item.versusOutcome
+          ? `<span class="history-mode ${item.versusOutcome === 'win' ? 'is-win' : (item.versusOutcome === 'lose' ? 'is-lose' : '')}">${item.versusOutcome === 'win' ? '승' : (item.versusOutcome === 'lose' ? '패' : '무')}</span>`
+          : '';
         const diffBadge = item.mode !== 'daily'
           ? `<span class="history-mode${diffId === 'hard' ? ' is-hard' : ''}">${diffLabel}</span>`
+          : '';
+        const versusSub = item.mode === 'versus' && item.rivalLabel
+          ? `vs ${item.rivalLabel}(${item.rivalScore}) · `
           : '';
         const timeText = item.mode === 'zen'
           ? `경과 ${formatMmSs(item.elapsed || 0)}`
@@ -1219,10 +1524,11 @@
               <div class="history-top">
                 <span class="history-score">${item.score}/${item.totalCells || scaleCfg.totalCells}</span>
                 <span class="history-mode${modeCls}">${mInfo.label}</span>
+                ${outcomeBadge}
                 ${scaleBadge}
                 ${diffBadge}
               </div>
-              <div class="history-sub">최대 ${item.maxClear}개 · ${timeText} · #${item.seed}</div>
+              <div class="history-sub">${versusSub}최대 ${item.maxClear}개 · ${timeText} · #${item.seed}</div>
             </div>
             <button type="button" class="history-play" data-replay-seed="${item.seed}" data-replay-mode="${item.mode}" data-replay-scale="${scaleId}" data-replay-diff="${diffId}" data-replay-score="${item.score}">재도전</button>
           </div>
@@ -1249,9 +1555,16 @@
   }
 
   async function copyChallengeLink() {
-    const url = buildChallengeUrl(state.seed, state.difficulty, state.scale, state.score);
+    const url = buildChallengeUrl(
+      state.seed,
+      state.difficulty,
+      state.scale,
+      state.score,
+      state.lastRunGhostEncoded
+    );
     const scaleCfg = Engine.getScaleConfig(state.scale);
     const diffLabel = Engine.getDifficultyConfig(state.difficulty).shortLabel;
+    const hasGhost = Boolean(state.lastRunGhostEncoded);
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(url);
@@ -1265,10 +1578,51 @@
         document.execCommand('copy');
         temp.remove();
       }
-      showToast(`도전 링크 복사 (${scaleCfg.dimsLabel} · ${diffLabel} · #${state.seed})`);
+      showToast(
+        hasGhost
+          ? `고스트 도전 링크 복사! (${scaleCfg.dimsLabel} · ${diffLabel} · ${state.score}점)`
+          : `도전 링크 복사 (${scaleCfg.dimsLabel} · ${diffLabel} · #${state.seed})`
+      );
     } catch {
       showToast('링크 복사에 실패했어요.');
     }
+  }
+
+  // Build Versus launch config cleanly for AI / Self-Ghost / Friend-Ghost
+  function launchVersusFromSelection() {
+    if (selectedRivalTier === 'self') {
+      const saved = getSavedSelfGhost(selectedScale, selectedDifficulty);
+      if (!saved) {
+        showToast('먼저 클래식이나 대결에서 1판 플레이해 내 고스트를 저장해 주세요.');
+        return;
+      }
+      startGame({
+        gameMode: 'versus',
+        scale: selectedScale,
+        difficulty: selectedDifficulty,
+        seed: saved.seed,
+        targetScore: saved.score,
+        rivalConfig: {
+          type: 'ghost',
+          tier: 'self',
+          label: '내 고스트',
+          ghostMoves: saved.moves,
+        },
+      });
+      return;
+    }
+
+    const aiCfg = Rival.getAiTierConfig(selectedRivalTier);
+    startGame({
+      gameMode: 'versus',
+      scale: selectedScale,
+      difficulty: selectedDifficulty,
+      rivalConfig: {
+        type: 'ai',
+        tier: aiCfg.id,
+        label: aiCfg.label,
+      },
+    });
   }
 
   // Pointer event wiring
@@ -1335,9 +1689,17 @@
     }, 60);
   });
 
-  // Mode Tabs, Scale Chips, Difficulty Chips & Challenge Controls
+  // Mode Tabs, Rival Chips, Scale Chips, Difficulty Chips & Challenge Controls
   function clearIncomingChallenge(silent = false) {
-    activeChallenge = { hasChallenge: false, seed: '', difficulty: 'normal', scale: 'classic', targetScore: 0 };
+    activeChallenge = {
+      hasChallenge: false,
+      seed: '',
+      difficulty: 'normal',
+      scale: 'classic',
+      targetScore: 0,
+      ghostEncoded: '',
+      ghostMoves: null,
+    };
     try {
       window.history.replaceState({}, '', window.location.pathname);
     } catch {
@@ -1355,12 +1717,23 @@
       meta.lastMode = nextMode;
       saveMeta();
 
-      if (activeChallenge.hasChallenge && nextMode !== 'classic') {
+      const hasGhost = activeChallenge.hasChallenge && Boolean(activeChallenge.ghostMoves);
+      if (activeChallenge.hasChallenge && ((hasGhost && nextMode !== 'versus') || (!hasGhost && nextMode !== 'classic'))) {
         clearIncomingChallenge(true);
         showToast(`${MODE_META[nextMode].label} 모드로 전환했어요.`);
       } else {
         syncTitleUI();
       }
+    });
+  });
+
+  ui.rivalChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const nextTier = Rival.normalizeTier(chip.dataset.rival);
+      selectedRivalTier = nextTier;
+      meta.rivalTier = nextTier;
+      saveMeta();
+      syncTitleUI();
     });
   });
 
@@ -1379,9 +1752,8 @@
         syncTitleUI();
       }
 
-      // Live preview of the newly chosen scale behind the title overlay
       if (state.phase === 'title') {
-        initBoard({ gameMode: selectedMode, scale: nextScale, difficulty: selectedDifficulty });
+        initBoard({ gameMode: 'classic', scale: nextScale, difficulty: selectedDifficulty });
         syncTitleUI();
       }
     });
@@ -1408,14 +1780,36 @@
 
   ui.startBtn.addEventListener('click', () => {
     if (activeChallenge.hasChallenge) {
-      startGame({
-        gameMode: 'classic',
-        scale: activeChallenge.scale,
-        difficulty: activeChallenge.difficulty,
-        seed: activeChallenge.seed,
-        targetScore: activeChallenge.targetScore,
-        isChallenge: true,
-      });
+      if (activeChallenge.ghostMoves) {
+        startGame({
+          gameMode: 'versus',
+          scale: activeChallenge.scale,
+          difficulty: activeChallenge.difficulty,
+          seed: activeChallenge.seed,
+          targetScore: activeChallenge.targetScore,
+          isChallenge: true,
+          rivalConfig: {
+            type: 'ghost',
+            tier: 'friend',
+            label: '친구 고스트',
+            ghostMoves: activeChallenge.ghostMoves,
+          },
+        });
+      } else {
+        startGame({
+          gameMode: 'classic',
+          scale: activeChallenge.scale,
+          difficulty: activeChallenge.difficulty,
+          seed: activeChallenge.seed,
+          targetScore: activeChallenge.targetScore,
+          isChallenge: true,
+        });
+      }
+      return;
+    }
+
+    if (selectedMode === 'versus') {
+      launchVersusFromSelection();
     } else {
       startGame({
         gameMode: selectedMode,
@@ -1466,6 +1860,7 @@
       seed: state.seed,
       targetScore: state.targetScore || state.score,
       isChallenge: state.isChallenge || state.targetScore > 0,
+      rivalConfig: state.rivalConfig,
     });
   });
 
@@ -1474,6 +1869,25 @@
   ui.retryNewBtn.addEventListener('click', () => {
     if (state.gameMode === 'daily') {
       startGame({ gameMode: 'daily' });
+    } else if (state.gameMode === 'versus') {
+      if (state.rivalConfig && state.rivalConfig.type === 'ghost') {
+        startGame({
+          gameMode: 'versus',
+          scale: state.scale,
+          difficulty: state.difficulty,
+          seed: state.seed,
+          targetScore: state.targetScore,
+          isChallenge: state.isChallenge,
+          rivalConfig: state.rivalConfig,
+        });
+      } else {
+        startGame({
+          gameMode: 'versus',
+          scale: state.scale,
+          difficulty: state.difficulty,
+          rivalConfig: state.rivalConfig,
+        });
+      }
     } else {
       startGame({ gameMode: state.gameMode, scale: state.scale, difficulty: state.difficulty });
     }
@@ -1487,6 +1901,7 @@
       seed: state.seed,
       targetScore: state.targetScore || state.score,
       isChallenge: state.isChallenge || state.targetScore > 0,
+      rivalConfig: state.rivalConfig,
     });
   });
 
@@ -1546,12 +1961,41 @@
     });
   });
 
-  // Main Timer Loop
+  // Main Timer + Real-Time Rival Simulation Loop
   function tick(now) {
     if (state.phase === 'playing') {
       const dt = Math.min((now - state.lastTickTs) / 1000, 0.15);
       state.lastTickTs = now;
       state.elapsed += dt;
+
+      // Update real-time AI / Ghost Rival
+      if (state.rival) {
+        const prevFlashCount = state.rival.flashes.length;
+        const evt = state.rival.step(state.elapsed, dt);
+
+        if (evt) {
+          if (evt.cleared > 0) {
+            Audio.playRivalClear(evt.cleared);
+            pulsePip();
+            const bang = evt.cleared >= 4 ? '!!' : (evt.cleared === 3 ? '!' : '');
+            const comboTxt = evt.combo >= 3 ? ` · x${evt.combo} 콤보` : '';
+            setVersusFeed(
+              `${state.rival.label} +${evt.cleared}${bang}${comboTxt}`,
+              evt.cleared >= 3
+            );
+            updateVersusHud(true);
+          } else if (evt.status === 'deadlock') {
+            setVersusFeed(`${state.rival.label} 더 이상 조합 없음 (${state.rival.score}점 종료)`, true);
+          }
+          if (evt.status === 'perfect') {
+            setVersusFeed(`${state.rival.label} 퍼펙트 클리어!`, true);
+          }
+        }
+
+        if (evt || prevFlashCount > 0 || state.rival.flashes.length > 0) {
+          state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
+        }
+      }
 
       if (state.gameMode !== 'zen') {
         state.timeLeft = Math.max(0, state.timeLeft - dt);
@@ -1577,7 +2021,7 @@
   applyTheme(meta.theme);
   syncMuteUI();
   initBoard({
-    gameMode: activeChallenge.hasChallenge ? 'classic' : selectedMode,
+    gameMode: 'classic',
     scale: activeChallenge.hasChallenge ? activeChallenge.scale : selectedScale,
     difficulty: activeChallenge.hasChallenge ? activeChallenge.difficulty : selectedDifficulty,
     seed: activeChallenge.hasChallenge ? activeChallenge.seed : '',
