@@ -223,7 +223,9 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .meta-pill {
@@ -241,6 +243,9 @@ html, body {
   background: transparent;
   border: 1px solid var(--board-border);
   color: var(--muted);
+  max-width: 156px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .meta-pill.is-hard-badge {
@@ -1921,7 +1926,7 @@ html, body {
   white-space: nowrap;
 }
 
-/* Global Toast */
+/* Global Toast (lifts above floating review bar when open) */
 .app-toast {
   position: fixed;
   left: 50%;
@@ -1939,8 +1944,64 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: bottom 0.16s ease;
+}
+
+body.is-reviewing .app-toast {
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 96px);
 }
 
 .app-toast[hidden] {
   display: none;
+}
+
+/* Compact 360px Mobile Safeguards */
+@media (max-width: 360px) {
+  .hud-metric {
+    min-width: 56px;
+  }
+
+  .metric-value {
+    font-size: 20px;
+  }
+
+  .time-value {
+    font-size: 18px;
+  }
+
+  .meta-pill.is-mode {
+    max-width: 112px;
+  }
+
+  .hud-btn {
+    font-size: 10.5px;
+    padding: 5px 6px;
+  }
+
+  .card {
+    padding: 15px 12px;
+  }
+
+  .mode-tab {
+    font-size: 10.5px;
+    padding: 7px 1px;
+  }
+
+  .option-chip span {
+    font-size: 10.5px;
+  }
+
+  .option-chip small {
+    font-size: 8.8px;
+  }
+
+  .review-controls {
+    grid-template-columns: auto auto 1fr auto;
+    gap: 4px;
+  }
+
+  .review-btn {
+    font-size: 11px;
+    padding: 7px 7px;
+  }
 }

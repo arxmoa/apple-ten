@@ -792,6 +792,7 @@
   }
 
   function clearReviewVisuals() {
+    document.body.classList.remove('is-reviewing');
     ui.reviewBar.hidden = true;
     ui.hintBox.hidden = true;
     ui.hintBox.classList.remove('is-review');
@@ -825,6 +826,7 @@
     ui.reviewFormula.textContent = `${move.apples}개 묶음 · ${move.values.join(' + ')} = 10`;
     ui.reviewPrevBtn.disabled = list.length <= 1;
     ui.reviewNextBtn.disabled = list.length <= 1;
+    document.body.classList.add('is-reviewing');
     ui.reviewBar.hidden = false;
   }
 
@@ -1561,7 +1563,6 @@
 
     clearHighlightedCells();
 
-    // Hard mental-math mode: no sum/color hints, plus intuitive out-of-board & 1-cell return cancel feedback
     if (state.hideSum) {
       drag.wasExactTen = false;
       const fr = drag.frameRect || rect;
@@ -1704,7 +1705,6 @@
   }
 
   function commitSelection() {
-    // Explicit out-of-board cancel in Hard mode: zero penalty, no slip snap
     if (drag.isOutsideCancel) {
       clearDragVisuals();
       return;
@@ -2174,6 +2174,11 @@
       } else {
         syncTitleUI();
       }
+
+      if (state.phase === 'title') {
+        initBoard({ gameMode: nextMode, scale: selectedScale, difficulty: selectedDifficulty });
+        syncTitleUI();
+      }
     });
   });
 
@@ -2203,7 +2208,8 @@
       }
 
       if (state.phase === 'title') {
-        initBoard({ gameMode: 'classic', scale: nextScale, difficulty: selectedDifficulty });
+        const previewMode = selectedMode === 'versus' ? 'classic' : selectedMode;
+        initBoard({ gameMode: previewMode, scale: nextScale, difficulty: selectedDifficulty });
         syncTitleUI();
       }
     });
@@ -2221,6 +2227,12 @@
         clearIncomingChallenge(true);
         showToast(`${Engine.getDifficultyConfig(nextDiff).label} 난이도로 전환했어요.`);
       } else {
+        syncTitleUI();
+      }
+
+      if (state.phase === 'title') {
+        const previewMode = selectedMode === 'versus' ? 'classic' : selectedMode;
+        initBoard({ gameMode: previewMode, scale: selectedScale, difficulty: nextDiff });
         syncTitleUI();
       }
     });
