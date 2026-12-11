@@ -29,6 +29,8 @@
 
   --over-border: rgba(244, 63, 94, 0.65);
   --over-bg: rgba(244, 63, 94, 0.1);
+  --cancel-border: rgba(107, 114, 128, 0.72);
+  --cancel-bg: rgba(107, 114, 128, 0.11);
   --accent: #dc454a;
 }
 
@@ -62,6 +64,8 @@
 
   --over-border: rgba(251, 113, 133, 0.72);
   --over-bg: rgba(251, 113, 133, 0.13);
+  --cancel-border: rgba(148, 163, 184, 0.75);
+  --cancel-bg: rgba(148, 163, 184, 0.13);
   --accent: #fb657c;
 }
 
@@ -89,6 +93,8 @@
 
   --over-border: rgba(225, 29, 72, 0.65);
   --over-bg: rgba(225, 29, 72, 0.09);
+  --cancel-border: rgba(107, 114, 128, 0.75);
+  --cancel-bg: rgba(107, 114, 128, 0.12);
   --accent: #111827;
 }
 
@@ -926,6 +932,18 @@ html, body {
   border-color: var(--sel-border);
 }
 
+.cell.is-cancel .apple-body {
+  filter: saturate(0.25) brightness(0.95);
+  box-shadow: 0 0 0 2px var(--cancel-border);
+  transform: scale(0.98);
+}
+
+:root[data-theme="focus"] .cell.is-cancel .apple-body {
+  filter: none;
+  background: #f3f4f6;
+  border-color: var(--cancel-border);
+}
+
 .cell.is-match .apple-body {
   background: linear-gradient(155deg, #34d399 0%, #059669 100%);
   box-shadow: 0 0 0 2.5px var(--match-gold), 0 4px 12px rgba(16, 185, 129, 0.38);
@@ -1071,6 +1089,13 @@ html, body {
   background: var(--over-bg);
 }
 
+.drag-box.is-cancel {
+  border-style: dashed;
+  border-color: var(--cancel-border);
+  background: var(--cancel-bg);
+  box-shadow: none;
+}
+
 .sum-badge {
   position: fixed;
   pointer-events: none;
@@ -1101,6 +1126,12 @@ html, body {
 
 .sum-badge.is-over {
   background: rgba(190, 24, 93, 0.86);
+}
+
+.sum-badge.is-cancel {
+  font-size: 12.5px;
+  background: rgba(71, 85, 105, 0.94);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
 }
 
 .fx-canvas {

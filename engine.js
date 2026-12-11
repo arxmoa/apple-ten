@@ -50,7 +50,7 @@
     },
   };
 
-  // Difficulty presets (all satisfy 9<=1 & 8<=2+floor((1-9)/2) & sum%10===0)
+  // Difficulty presets (all satisfy 9/8/7/6 partner balance & sum%10===0)
   const DIFFICULTIES = {
     easy: {
       id: 'easy',
@@ -71,7 +71,7 @@
       penaltySec: 0,
       weights: [11.5, 11.5, 11.2, 11.2, 11.2, 11.2, 11.2, 10.5, 10.5],
       desc(sec) {
-        return `${sec}초 · 공정 보드(9≤1 보장) · 표준 밸런스`;
+        return `${sec}초 · 공정 보드(6~9 균형 보장) · 표준 밸런스`;
       },
     },
     hard: {
@@ -80,9 +80,10 @@
       shortLabel: '하드',
       hideSum: true,
       penaltySec: 2,
-      weights: [11, 10, 8.5, 8.5, 9, 13.5, 14.5, 13, 12],
+      // High-digit challenge with balanced 3/4 partners to eliminate 6/7 excess deadlocks
+      weights: [11.5, 10.5, 10.5, 10.5, 9.5, 12.0, 12.5, 11.5, 11.5],
       desc(sec) {
-        return `${sec}초 · <strong>합계 숨김(암산)</strong> · 오답 드래그 <strong>-2초</strong>`;
+        return `${sec}초 · <strong>합계 숨김(암산)</strong> · 오답 <strong>-2초</strong> (1칸·보드밖 취소)`;
       },
     },
   };
@@ -222,13 +223,50 @@
     return cnt;
   }
 
-  function isFairCounts(cnt) {
-    if (cnt[9] > cnt[1]) return false;
-    const spareOnes = cnt[1] - cnt[9];
-    if (cnt[8] > cnt[2] + Math.floor(spareOnes / 2)) return false;
-    return true;
+  // Exact cascading partner capacity for 9, 8, 7, and 6 so no high digit is mathematically stranded
+  function computeHighDigitCapacities(cnt) {
+    const max9 = cnt[1];
+    const rem1After9 = Math.max(0, cnt[1] - cnt[9]);
+
+    const max8 = cnt[2] + Math.floor(rem1After9 / 2);
+    const used2For8 = Math.min(cnt[8], cnt[2]);
+    const rem2After8 = cnt[2] - used2For8;
+    const need8From1 = Math.max(0, cnt[8] - used2For8);
+    const rem1After8 = Math.max(0, rem1After9 - need8From1 * 2);
+
+    const p21For7 = Math.min(rem2After8, rem1After8);
+    const p111For7 = Math.floor((rem1After8 - p21For7) / 3);
+    const max7 = cnt[3] + p21For7 + p111For7;
+    const used3For7 = Math.min(cnt[7], cnt[3]);
+    const rem3After7 = cnt[3] - used3For7;
+    const need7FromSmall = Math.max(0, cnt[7] - used3For7);
+    const used21For7 = Math.min(need7FromSmall, p21For7);
+    const rem2After7 = rem2After8 - used21For7;
+    const rem1After7 = Math.max(0, rem1After8 - used21For7 - (need7FromSmall - used21For7) * 3);
+
+    const p31For6 = Math.min(rem3After7, rem1After7);
+    const rem1After31 = rem1After7 - p31For6;
+    const p22For6 = Math.floor(rem2After7 / 2);
+    const rem2After22 = rem2After7 % 2;
+    const pSmallFor6 = rem2After22 === 1
+      ? (rem1After31 >= 2 ? 1 + Math.floor((rem1After31 - 2) / 4) : 0)
+      : Math.floor(rem1After31 / 4);
+    const max6 = cnt[4] + p31For6 + p22For6 + pSmallFor6;
+
+    return { max9, max8, max7, max6 };
   }
 
+  function isFairCounts(cnt) {
+    const cap = computeHighDigitCapacities(cnt);
+    return (
+      cnt[9] <= cap.max9 &&
+      cnt[8] <= cap.max8 &&
+      cnt[7] <= cap.max7 &&
+      cnt[6] <= cap.max6
+    );
+  }
+
+  // Strictly monotonic 4-stage balance: guarantees partner capacity for 9, 8, 7, and 6
   function enforceFairBalance(board, rng, diffId, lockedIndices = null) {
     const cnt = countFrequencies(board);
     const totalCells = board.length;
@@ -244,32 +282,61 @@
       return idxs[Math.floor(rng() * idxs.length)];
     };
 
+    // Step 1: 9 <= 1
     let guard = 0;
     while (cnt[9] > cnt[1] && guard < 100) {
       guard += 1;
       const idx = pickCellWithVal(9);
       if (idx === -1) break;
       const excess = cnt[9] - cnt[1];
-      const replacement = excess >= 2
-        ? 1
-        : (diffId === 'hard' ? 7 : (diffId === 'easy' ? 4 : 5));
+      const replacement = excess >= 2 ? 1 : (diffId === 'easy' ? 4 : 5);
       board[idx] = replacement;
       cnt[9] -= 1;
       cnt[replacement] += 1;
     }
 
+    // Step 2: 8 <= 2 + floor(spare 1 / 2)
     guard = 0;
-    while (cnt[8] > cnt[2] + Math.floor((cnt[1] - cnt[9]) / 2) && guard < 100) {
+    while (guard < 100) {
+      const cap = computeHighDigitCapacities(cnt);
+      if (cnt[8] <= cap.max8) break;
       guard += 1;
       const idx = pickCellWithVal(8);
       if (idx === -1) break;
-      const maxEights = cnt[2] + Math.floor((cnt[1] - cnt[9]) / 2);
-      const excess = cnt[8] - maxEights;
-      const replacement = excess >= 2
-        ? 2
-        : (diffId === 'hard' ? 6 : (diffId === 'easy' ? 3 : 4));
+      const excess = cnt[8] - cap.max8;
+      const replacement = excess >= 2 ? 2 : (diffId === 'easy' ? 3 : 5);
       board[idx] = replacement;
       cnt[8] -= 1;
+      cnt[replacement] += 1;
+    }
+
+    // Step 3: 7 <= 3 + spare (2+1 / 1+1+1)
+    guard = 0;
+    while (guard < 100) {
+      const cap = computeHighDigitCapacities(cnt);
+      if (cnt[7] <= cap.max7) break;
+      guard += 1;
+      const idx = pickCellWithVal(7);
+      if (idx === -1) break;
+      const excess = cnt[7] - cap.max7;
+      const replacement = excess >= 2 ? 3 : (diffId === 'easy' ? 4 : 5);
+      board[idx] = replacement;
+      cnt[7] -= 1;
+      cnt[replacement] += 1;
+    }
+
+    // Step 4: 6 <= 4 + spare (3+1 / 2+2 / 2+1+1 / 1+1+1+1)
+    guard = 0;
+    while (guard < 100) {
+      const cap = computeHighDigitCapacities(cnt);
+      if (cnt[6] <= cap.max6) break;
+      guard += 1;
+      const idx = pickCellWithVal(6);
+      if (idx === -1) break;
+      const excess = cnt[6] - cap.max6;
+      const replacement = excess >= 2 ? 4 : 5;
+      board[idx] = replacement;
+      cnt[6] -= 1;
       cnt[replacement] += 1;
     }
   }
