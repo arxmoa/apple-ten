@@ -5,6 +5,8 @@
   const Audio = window.AppleAudio;
   const FX = window.AppleFX;
   const Rival = window.AppleRival;
+  const Poster = window.ApplePoster;
+  const PWA = window.ApplePWA;
 
   const STORAGE_KEY = 'apple_ten_v1';
   const CORE_RATIO = 0.74;
@@ -115,6 +117,8 @@
     startBtn: document.getElementById('start-btn'),
     openStatsBtn: document.getElementById('open-stats-btn'),
     titleMuteBtn: document.getElementById('title-mute-btn'),
+    titlePwaRow: document.getElementById('title-pwa-row'),
+    pwaActionBtn: document.getElementById('pwa-action-btn'),
     themeChips: Array.from(document.querySelectorAll('[data-theme-choice]')),
 
     gameoverOverlay: document.getElementById('gameover-overlay'),
@@ -136,6 +140,7 @@
     finalMaxClear: document.getElementById('final-max-clear'),
     reviewMissedBtn: document.getElementById('review-missed-btn'),
     copyChallengeBtn: document.getElementById('copy-challenge-btn'),
+    sharePosterBtn: document.getElementById('share-poster-btn'),
     overStatsBtn: document.getElementById('over-stats-btn'),
     retryNewBtn: document.getElementById('retry-new-btn'),
     retrySameBtn: document.getElementById('retry-same-btn'),
@@ -171,6 +176,8 @@
   let penaltyAnimTimer = null;
   let bonusFlashTimer = null;
   let pipPulseTimer = null;
+  let hasPendingUpdate = false;
+  let sharingPoster = false;
 
   Audio.setMuted(meta.muted);
 
@@ -380,6 +387,26 @@
     toastTimer = setTimeout(() => {
       ui.toast.hidden = true;
     }, duration);
+  }
+
+  function syncPwaActionButton() {
+    if (!ui.titlePwaRow || !ui.pwaActionBtn) return;
+    if (hasPendingUpdate) {
+      ui.titlePwaRow.hidden = false;
+      ui.pwaActionBtn.textContent = '새 버전 업데이트 적용';
+      ui.pwaActionBtn.classList.remove('is-install');
+      ui.pwaActionBtn.classList.add('is-update');
+      return;
+    }
+    const isStandalone = PWA && typeof PWA.isStandaloneMode === 'function'
+      ? PWA.isStandaloneMode()
+      : false;
+    ui.titlePwaRow.hidden = isStandalone;
+    if (!isStandalone) {
+      ui.pwaActionBtn.textContent = '홈 화면에 앱 설치';
+      ui.pwaActionBtn.classList.remove('is-update');
+      ui.pwaActionBtn.classList.add('is-install');
+    }
   }
 
   function applyTheme(themeId) {
@@ -1176,6 +1203,9 @@
     initBoard(options);
     state.phase = 'playing';
     state.lastTickTs = performance.now();
+    if (PWA && typeof PWA.setGameplayAwake === 'function') {
+      PWA.setGameplayAwake(true);
+    }
     ui.startOverlay.hidden = true;
     ui.gameoverOverlay.hidden = true;
     ui.statsOverlay.hidden = true;
@@ -1281,6 +1311,9 @@
   function endGame(reason) {
     if (state.phase === 'gameover' || state.phase === 'review') return;
     state.phase = 'gameover';
+    if (PWA && typeof PWA.setGameplayAwake === 'function') {
+      PWA.setGameplayAwake(false);
+    }
     clearHint();
     clearFeverVisuals();
     clearDragVisuals();
@@ -1394,8 +1427,8 @@
     }
 
     ui.copyChallengeBtn.textContent = state.gameMode === 'rush'
-      ? '러쉬 도전 링크 복사'
-      : (state.lastRunGhostEncoded ? '고스트 도전 링크 복사' : '도전 링크 복사');
+      ? '러쉬 링크 복사'
+      : (state.lastRunGhostEncoded ? '고스트 링크 복사' : '도전 링크 복사');
 
     if (state.gameMode === 'daily') {
       ui.retryNewBtn.textContent = '오늘 보드 재도전';
@@ -2030,6 +2063,51 @@
     }
   }
 
+  async function shareHeatmapPoster() {
+    if (!Poster || typeof Poster.shareOrDownloadPoster !== 'function' || sharingPoster) return;
+    sharingPoster = true;
+    const prevText = ui.sharePosterBtn.textContent;
+    ui.sharePosterBtn.textContent = '포스터 생성 중...';
+
+    const modeName = MODE_META[state.gameMode].label;
+    const scaleCfg = Engine.getScaleConfig(state.scale);
+    const diffLabel = Engine.getDifficultyConfig(state.difficulty).label;
+    const metaLine = state.gameMode === 'daily'
+      ? `데일리 · 10×17`
+      : `${modeName} · ${scaleCfg.dimsLabel} · ${diffLabel}`;
+
+    try {
+      const res = await Poster.shareOrDownloadPoster({
+        theme: meta.theme,
+        rows: state.rows,
+        cols: state.cols,
+        totalCells: state.totalCells,
+        isTransposed: layout.isTransposed,
+        board: state.board,
+        goldenMask: state.goldenMask,
+        isRush: state.gameMode === 'rush',
+        score: state.score,
+        clearedApples: state.clearedApples,
+        maxCombo: state.maxCombo,
+        maxClear: state.maxClear,
+        seed: state.seed,
+        metaLine,
+        shareText: `APPLE TEN #${state.seed} (${metaLine}) · ${state.score}점 (최대 x${state.maxCombo} 콤보)`,
+      });
+
+      if (res.ok && res.method === 'share') {
+        showToast('히트맵 포스터 PNG를 공유했어요!');
+      } else if (res.ok && res.method === 'download') {
+        showToast('히트맵 포스터 PNG를 저장했어요!');
+      } else if (res.method !== 'cancelled') {
+        showToast('포스터 이미지를 만들지 못했어요.');
+      }
+    } finally {
+      sharingPoster = false;
+      ui.sharePosterBtn.textContent = prevText;
+    }
+  }
+
   function launchVersusFromSelection() {
     if (selectedRivalTier === 'self') {
       const saved = getSavedSelfGhost(selectedScale, selectedDifficulty);
@@ -2292,6 +2370,9 @@
 
   ui.menuBtn.addEventListener('click', () => {
     state.phase = 'title';
+    if (PWA && typeof PWA.setGameplayAwake === 'function') {
+      PWA.setGameplayAwake(false);
+    }
     clearHint();
     clearFeverVisuals();
     clearReviewVisuals();
@@ -2339,6 +2420,18 @@
   });
 
   ui.copyChallengeBtn.addEventListener('click', copyChallengeLink);
+  ui.sharePosterBtn.addEventListener('click', shareHeatmapPoster);
+
+  if (ui.pwaActionBtn) {
+    ui.pwaActionBtn.addEventListener('click', () => {
+      if (!PWA) return;
+      if (hasPendingUpdate && typeof PWA.applyPendingUpdate === 'function') {
+        PWA.applyPendingUpdate();
+      } else if (typeof PWA.promptInstall === 'function') {
+        PWA.promptInstall();
+      }
+    });
+  }
 
   ui.retryNewBtn.addEventListener('click', () => {
     if (state.gameMode === 'daily') {
@@ -2381,6 +2474,9 @@
 
   ui.homeBtn.addEventListener('click', () => {
     state.phase = 'title';
+    if (PWA && typeof PWA.setGameplayAwake === 'function') {
+      PWA.setGameplayAwake(false);
+    }
     clearFeverVisuals();
     clearReviewVisuals();
     ui.rivalPipWrap.classList.remove('is-aiming', 'is-pulse');
@@ -2510,7 +2606,23 @@
     requestAnimationFrame(tick);
   }
 
-  // Init
+  // Init PWA & App
+  if (PWA && typeof PWA.init === 'function') {
+    PWA.init({
+      onInstallAvailabilityChange() {
+        syncPwaActionButton();
+      },
+      onUpdateAvailableChange(available) {
+        hasPendingUpdate = Boolean(available);
+        syncPwaActionButton();
+      },
+      onNotifyMessage(msg) {
+        showToast(msg, 2800);
+      },
+    });
+  }
+  syncPwaActionButton();
+
   applyTheme(meta.theme);
   syncMuteUI();
   initBoard({

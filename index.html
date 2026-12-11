@@ -4,8 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#faf7f2">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="APPLE TEN">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="APPLE TEN">
+  <meta property="og:description" content="합이 10이 되는 사과를 드래그해 제거하는 무빌드 아케이드·대결·러쉬 퍼즐 게임">
   <title>APPLE TEN</title>
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -188,7 +196,7 @@
           <small id="diff-time-hard">90초·암산</small>
         </button>
       </div>
-      <div id="diff-note" class="diff-note">120초 · 공정 보드(9≤1 보장) · 표준 밸런스</div>
+      <div id="diff-note" class="diff-note">120초 · 공정 보드(6~9 균형 보장) · 표준 밸런스</div>
 
       <div class="stat-strip">
         <div class="stat-box">
@@ -212,6 +220,10 @@
       <div class="quick-row">
         <button id="open-stats-btn" class="pill-btn" type="button">전적 · 통계</button>
         <button id="title-mute-btn" class="pill-btn" type="button">사운드: ON</button>
+      </div>
+
+      <div id="title-pwa-row" class="over-util-row" style="margin-top: 6px; margin-bottom: 0;" hidden>
+        <button id="pwa-action-btn" class="pill-btn is-install" type="button">홈 화면에 앱 설치</button>
       </div>
     </div>
   </div>
@@ -265,8 +277,12 @@
       <button id="review-missed-btn" class="review-entry-btn" type="button" hidden>놓친 조합 복기</button>
 
       <div class="share-row">
-        <button id="copy-challenge-btn" class="share-btn" type="button">고스트 도전 링크 복사</button>
-        <button id="over-stats-btn" class="share-btn is-muted" type="button">전적 보기</button>
+        <button id="copy-challenge-btn" class="share-btn" type="button">도전 링크 복사</button>
+        <button id="share-poster-btn" class="share-btn is-poster" type="button">히트맵 포스터 PNG</button>
+      </div>
+
+      <div class="over-util-row">
+        <button id="over-stats-btn" class="pill-btn" type="button">전적 · 통계 보기</button>
       </div>
 
       <button id="retry-new-btn" class="cta-btn" type="button">새 보드로 다시</button>
@@ -334,6 +350,8 @@
   <script src="./fx.js" defer></script>
   <script src="./engine.js" defer></script>
   <script src="./rival.js" defer></script>
+  <script src="./poster.js" defer></script>
+  <script src="./pwa.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>
