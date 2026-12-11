@@ -15,9 +15,9 @@
       totalCells: 60,
       gap: 6,
       durations: { easy: 65, normal: 50, hard: 40 },
-      rushDurations: { easy: 42, normal: 35, hard: 30 },
-      rushMaxTime: 60,
-      goldenCount: 2,
+      rushDurations: { easy: 55, normal: 45, hard: 40 },
+      rushMaxTime: 75,
+      goldenCount: 3,
       minAdjacentPairs: { easy: 7, normal: 6, hard: 5 },
     },
     compact: {
@@ -29,9 +29,9 @@
       totalCells: 104,
       gap: 5,
       durations: { easy: 100, normal: 80, hard: 60 },
-      rushDurations: { easy: 55, normal: 45, hard: 38 },
-      rushMaxTime: 75,
-      goldenCount: 3,
+      rushDurations: { easy: 70, normal: 60, hard: 50 },
+      rushMaxTime: 95,
+      goldenCount: 4,
       minAdjacentPairs: { easy: 11, normal: 9, hard: 7 },
     },
     classic: {
@@ -43,9 +43,9 @@
       totalCells: 170,
       gap: 4,
       durations: { easy: 150, normal: 120, hard: 90 },
-      rushDurations: { easy: 70, normal: 60, hard: 50 },
-      rushMaxTime: 90,
-      goldenCount: 4,
+      rushDurations: { easy: 85, normal: 75, hard: 65 },
+      rushMaxTime: 120,
+      goldenCount: 5,
       minAdjacentPairs: { easy: 16, normal: 12, hard: 10 },
     },
   };
@@ -118,15 +118,20 @@
   function getRushConfig(scaleInput, diffInput) {
     const sc = getScaleConfig(scaleInput);
     const df = normalizeDifficulty(diffInput);
-    const duration = (sc.rushDurations && sc.rushDurations[df]) || 60;
+    const duration = (sc.rushDurations && sc.rushDurations[df]) || 75;
     return {
       duration,
-      maxTime: sc.rushMaxTime || 90,
-      goldenCount: sc.goldenCount || 4,
-      feverCombo: 5,
+      maxTime: sc.rushMaxTime || 120,
+      goldenCount: sc.goldenCount || 5,
+      goldenBonusSec: 5.0,
+      goldenBonusPts: 5,
+      feverCombo: 4,
+      comboWindowMs: 4000,
       feverDuration: 7.0,
+      feverExtendSec: 1.0,
+      feverMaxDuration: 10.0,
       feverTimeScale: 0.5,
-      goldenBonusSec: 4.0,
+      shuffleCostSec: 5.0,
     };
   }
 
@@ -397,7 +402,7 @@
   function createGoldenMask(seed, difficulty, scaleInput, rows, cols) {
     const scaleCfg = getScaleConfig(scaleInput);
     const totalCells = rows * cols;
-    const count = Math.min(scaleCfg.goldenCount || 4, totalCells);
+    const count = Math.min(scaleCfg.goldenCount || 5, totalCells);
     const mask = new Uint8Array(totalCells);
     const rng = createRng(`golden:${scaleCfg.id}:${normalizeDifficulty(difficulty)}:${seed}`);
 
@@ -444,6 +449,27 @@
     return mask;
   }
 
+  // Respawns 1 golden apple on a random alive non-golden cell while enough apples remain
+  function respawnGoldenApple(board, goldenMask, rows, cols, rngInput = null) {
+    if (!board || !goldenMask) return -1;
+    const totalCells = rows * cols;
+    let aliveCount = 0;
+    const candidates = [];
+
+    for (let i = 0; i < totalCells; i++) {
+      if (board[i] > 0) {
+        aliveCount += 1;
+        if (goldenMask[i] === 0) candidates.push(i);
+      }
+    }
+
+    if (aliveCount < 6 || candidates.length === 0) return -1;
+    const rng = typeof rngInput === 'function' ? rngInput : Math.random;
+    const chosen = candidates[Math.floor(rng() * candidates.length)];
+    goldenMask[chosen] = 1;
+    return chosen;
+  }
+
   // Shuffles values of currently alive cells in-place while preserving golden status on alive cells
   function shuffleAliveBoard(board, rows, cols, rngInput = null, goldenMask = null) {
     const totalCells = rows * cols;
@@ -469,7 +495,6 @@
     let bestGolden = goldenMask ? aliveGolden.slice() : null;
     let bestMoves = -1;
 
-    // Try up to 24 permutations and keep the best move-rich arrangement
     for (let attempt = 0; attempt < 24; attempt++) {
       const vals = aliveValues.slice();
       const golds = goldenMask ? aliveGolden.slice() : null;
@@ -706,6 +731,7 @@
     createRng,
     createCanonicalBoard,
     createGoldenMask,
+    respawnGoldenApple,
     shuffleAliveBoard,
     createAnalyzer,
     viewToCanonical,
