@@ -39,7 +39,7 @@
       master.connect(comp);
       comp.connect(ctx.destination);
     }
-    if (ctx.state === 'suspended') {
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       ctx.resume().catch(() => {});
     }
     return ctx;
@@ -47,6 +47,13 @@
 
   function unlock() {
     ensureContext();
+  }
+
+  function resumeIfNeeded() {
+    if (muted || !ctx) return;
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+      ctx.resume().catch(() => {});
+    }
   }
 
   function setMuted(next) {
@@ -155,7 +162,7 @@
     haptic([14, 18, 22]);
   }
 
-  // Energetic ascending fanfare when 5-Combo Fever activates
+  // Energetic ascending fanfare when 4-Combo Fever activates
   function playFeverStart() {
     [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((n, i) => {
       playMarimbaNote(n, 0.2, 0.28, i * 0.045);
@@ -302,6 +309,7 @@
 
   window.AppleAudio = {
     unlock,
+    resumeIfNeeded,
     setMuted,
     isMuted,
     haptic,
