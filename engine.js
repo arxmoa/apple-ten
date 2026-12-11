@@ -15,6 +15,9 @@
       totalCells: 60,
       gap: 6,
       durations: { easy: 65, normal: 50, hard: 40 },
+      rushDurations: { easy: 42, normal: 35, hard: 30 },
+      rushMaxTime: 60,
+      goldenCount: 2,
       minAdjacentPairs: { easy: 7, normal: 6, hard: 5 },
     },
     compact: {
@@ -26,6 +29,9 @@
       totalCells: 104,
       gap: 5,
       durations: { easy: 100, normal: 80, hard: 60 },
+      rushDurations: { easy: 55, normal: 45, hard: 38 },
+      rushMaxTime: 75,
+      goldenCount: 3,
       minAdjacentPairs: { easy: 11, normal: 9, hard: 7 },
     },
     classic: {
@@ -37,6 +43,9 @@
       totalCells: 170,
       gap: 4,
       durations: { easy: 150, normal: 120, hard: 90 },
+      rushDurations: { easy: 70, normal: 60, hard: 50 },
+      rushMaxTime: 90,
+      goldenCount: 4,
       minAdjacentPairs: { easy: 16, normal: 12, hard: 10 },
     },
   };
@@ -104,6 +113,21 @@
     const sc = getScaleConfig(scaleInput);
     const df = normalizeDifficulty(diffInput);
     return sc.durations[df] || sc.durations.normal;
+  }
+
+  function getRushConfig(scaleInput, diffInput) {
+    const sc = getScaleConfig(scaleInput);
+    const df = normalizeDifficulty(diffInput);
+    const duration = (sc.rushDurations && sc.rushDurations[df]) || 60;
+    return {
+      duration,
+      maxTime: sc.rushMaxTime || 90,
+      goldenCount: sc.goldenCount || 4,
+      feverCombo: 5,
+      feverDuration: 7.0,
+      feverTimeScale: 0.5,
+      goldenBonusSec: 4.0,
+    };
   }
 
   function sanitizeSeed(raw) {
@@ -200,9 +224,6 @@
     return true;
   }
 
-  // Guarantees mathematical solvability prerequisites:
-  // 1) count(9) <= count(1)
-  // 2) count(8) <= count(2) + floor((count(1) - count(9)) / 2)
   function enforceFairBalance(board, rng, diffId, lockedIndices = null) {
     const cnt = countFrequencies(board);
     const totalCells = board.length;
@@ -309,7 +330,6 @@
     const diff = getDifficultyConfig(difficultyInput);
     const seed = sanitizeSeed(seedInput) || generateSeed();
 
-    // Backward-compatible RNG key for classic boards; includes scale for mini/compact
     const rngKey = scale.id === 'classic'
       ? (diff.id === 'normal' ? seed : `${diff.id}:${seed}`)
       : `${scale.id}:${diff.id}:${seed}`;
@@ -342,7 +362,6 @@
       }
     }
 
-    // Deterministic guaranteed fallback: plant balanced adjacent pairs on distinct rows
     const locked = new Set();
     const pairDigits = diff.id === 'easy'
       ? [5, 4, 3, 2, 6, 7]
@@ -372,6 +391,124 @@
       board,
       adjacentPairs: countAdjacentTenPairs(board, rows, cols),
     };
+  }
+
+  // Deterministic Golden Apple placement for Rush mode (evenly distributed across horizontal bands)
+  function createGoldenMask(seed, difficulty, scaleInput, rows, cols) {
+    const scaleCfg = getScaleConfig(scaleInput);
+    const totalCells = rows * cols;
+    const count = Math.min(scaleCfg.goldenCount || 4, totalCells);
+    const mask = new Uint8Array(totalCells);
+    const rng = createRng(`golden:${scaleCfg.id}:${normalizeDifficulty(difficulty)}:${seed}`);
+
+    const picked = [];
+    for (let band = 0; band < count; band++) {
+      const rStart = Math.floor((band * rows) / count);
+      const rEnd = Math.max(rStart, Math.floor(((band + 1) * rows) / count) - 1);
+      let placed = false;
+
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const r = rStart + Math.floor(rng() * (rEnd - rStart + 1));
+        const c = Math.floor(rng() * cols);
+        const idx = r * cols + c;
+        if (mask[idx]) continue;
+
+        let tooClose = false;
+        for (let k = 0; k < picked.length; k++) {
+          const pr = Math.floor(picked[k] / cols);
+          const pc = picked[k] % cols;
+          if (Math.abs(pr - r) + Math.abs(pc - c) < 3) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose && attempt < 18) continue;
+
+        mask[idx] = 1;
+        picked.push(idx);
+        placed = true;
+        break;
+      }
+
+      if (!placed) {
+        for (let i = 0; i < totalCells; i++) {
+          if (!mask[i]) {
+            mask[i] = 1;
+            picked.push(i);
+            break;
+          }
+        }
+      }
+    }
+
+    return mask;
+  }
+
+  // Shuffles values of currently alive cells in-place while preserving golden status on alive cells
+  function shuffleAliveBoard(board, rows, cols, rngInput = null, goldenMask = null) {
+    const totalCells = rows * cols;
+    const aliveIndices = [];
+    const aliveValues = [];
+    const aliveGolden = [];
+
+    for (let i = 0; i < totalCells; i++) {
+      if (board[i] > 0) {
+        aliveIndices.push(i);
+        aliveValues.push(board[i]);
+        if (goldenMask) aliveGolden.push(goldenMask[i] ? 1 : 0);
+      }
+    }
+
+    if (aliveIndices.length < 2) {
+      return { shuffled: false, validMoves: 0 };
+    }
+
+    const rng = typeof rngInput === 'function' ? rngInput : Math.random;
+    const analyzer = createAnalyzer(board, rows, cols);
+    let bestValues = aliveValues.slice();
+    let bestGolden = goldenMask ? aliveGolden.slice() : null;
+    let bestMoves = -1;
+
+    // Try up to 24 permutations and keep the best move-rich arrangement
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const vals = aliveValues.slice();
+      const golds = goldenMask ? aliveGolden.slice() : null;
+
+      for (let i = vals.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tv = vals[i];
+        vals[i] = vals[j];
+        vals[j] = tv;
+        if (golds) {
+          const tg = golds[i];
+          golds[i] = golds[j];
+          golds[j] = tg;
+        }
+      }
+
+      for (let k = 0; k < aliveIndices.length; k++) {
+        board[aliveIndices[k]] = vals[k];
+      }
+      analyzer.rebuild();
+      const scan = analyzer.scanValidMoves();
+
+      if (scan.count > bestMoves) {
+        bestMoves = scan.count;
+        bestValues = vals;
+        bestGolden = golds;
+        if (bestMoves >= 4) break;
+      }
+    }
+
+    for (let k = 0; k < aliveIndices.length; k++) {
+      const idx = aliveIndices[k];
+      board[idx] = bestValues[k];
+      if (goldenMask && bestGolden) {
+        goldenMask[idx] = bestGolden[k];
+      }
+    }
+
+    return { shuffled: true, validMoves: Math.max(0, bestMoves) };
   }
 
   // Generalized 2D Prefix Sum Analyzer for any (rows x cols) board
@@ -561,12 +698,15 @@
     normalizeDifficulty,
     getDifficultyConfig,
     getDurationFor,
+    getRushConfig,
     sanitizeSeed,
     generateSeed,
     getKstDateString,
     getDailySeed,
     createRng,
     createCanonicalBoard,
+    createGoldenMask,
+    shuffleAliveBoard,
     createAnalyzer,
     viewToCanonical,
     viewRectToCanonical,

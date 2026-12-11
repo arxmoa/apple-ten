@@ -147,7 +147,30 @@
     }
   }
 
-  // Subtle distant pulse when rival clears apples on their board
+  // Sparkling gold chime when a Golden Apple is cleared in Rush mode
+  function playGoldenClear() {
+    [1046.5, 1318.51, 1567.98, 2093.0].forEach((n, i) => {
+      playMarimbaNote(n, 0.19, 0.32, i * 0.04);
+    });
+    haptic([14, 18, 22]);
+  }
+
+  // Energetic ascending fanfare when 5-Combo Fever activates
+  function playFeverStart() {
+    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((n, i) => {
+      playMarimbaNote(n, 0.2, 0.28, i * 0.045);
+    });
+    haptic([18, 20, 26]);
+  }
+
+  // Crisp cascading shuffle riff when remaining apples are reshuffled
+  function playShuffle() {
+    [587.33, 659.25, 783.99, 880.0, 1046.5].forEach((n, i) => {
+      playMarimbaNote(n, 0.15, 0.16, i * 0.032);
+    });
+    haptic([10, 14, 10, 14]);
+  }
+
   function playRivalClear(count = 2) {
     const c = ensureContext();
     if (!c || !master) return;
@@ -170,7 +193,6 @@
     osc.stop(t + 0.11);
   }
 
-  // Lead change alert in Versus mode
   function playOvertake(playerTookLead) {
     if (playerTookLead) {
       playMarimbaNote(783.99, 0.14, 0.16, 0);
@@ -285,6 +307,9 @@
     haptic,
     playSnapTen,
     playClear,
+    playGoldenClear,
+    playFeverStart,
+    playShuffle,
     playRivalClear,
     playOvertake,
     playVersusEnd,

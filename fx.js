@@ -73,13 +73,20 @@
       return {
         appleTop: '#fb7185',
         appleBottom: '#e11d48',
+        goldTop: '#fde047',
+        goldBottom: '#d97706',
         leaf: '#34d399',
         flashFill: 'rgba(52, 211, 153, 0.22)',
         flashStroke: '#34d399',
+        goldFlashFill: 'rgba(251, 191, 36, 0.26)',
+        goldFlashStroke: '#fbbf24',
         sparkColors: ['#34d399', '#fbbf24', '#fb7185', '#f8fafc'],
+        goldSparks: ['#fde047', '#f59e0b', '#ffffff', '#34d399'],
         scoreColor: '#34d399',
         bigScoreColor: '#fde047',
         comboColor: '#fbbf24',
+        timeColor: '#38bdf8',
+        goldTimeColor: '#fde047',
         penaltyColor: '#fb7185',
         textStroke: 'rgba(15, 23, 42, 0.9)',
       };
@@ -89,12 +96,19 @@
         tileBg: '#10b981',
         tileBorder: '#059669',
         tileText: '#ffffff',
+        goldTop: '#fbbf24',
+        goldBottom: '#d97706',
         flashFill: 'rgba(16, 185, 129, 0.18)',
         flashStroke: '#059669',
+        goldFlashFill: 'rgba(245, 158, 11, 0.22)',
+        goldFlashStroke: '#d97706',
         sparkColors: ['#10b981', '#f59e0b', '#111827'],
+        goldSparks: ['#f59e0b', '#fbbf24', '#111827'],
         scoreColor: '#059669',
         bigScoreColor: '#d97706',
         comboColor: '#ea580c',
+        timeColor: '#0284c7',
+        goldTimeColor: '#b45309',
         penaltyColor: '#e11d48',
         textStroke: 'rgba(255, 255, 255, 0.94)',
       };
@@ -102,13 +116,20 @@
     return {
       appleTop: '#f06266',
       appleBottom: '#dc454a',
+      goldTop: '#fbbf24',
+      goldBottom: '#d97706',
       leaf: '#38a169',
       flashFill: 'rgba(16, 185, 129, 0.2)',
       flashStroke: '#10b981',
+      goldFlashFill: 'rgba(245, 158, 11, 0.24)',
+      goldFlashStroke: '#f59e0b',
       sparkColors: ['#10b981', '#f59e0b', '#f06266', '#ffffff'],
+      goldSparks: ['#fbbf24', '#f59e0b', '#fef08a', '#ffffff'],
       scoreColor: '#059669',
       bigScoreColor: '#d97706',
       comboColor: '#ea580c',
+      timeColor: '#0284c7',
+      goldTimeColor: '#d97706',
       penaltyColor: '#dc2626',
       textStroke: 'rgba(255, 255, 255, 0.94)',
     };
@@ -135,12 +156,53 @@
     ensureLoop();
   }
 
-  function spawnClearBurst(items, bounds, count, combo, theme) {
+  function spawnTimeBonus(x, y, label, isGolden, theme) {
+    if (!ctx || !label) return;
+    const palette = getPalette(theme);
+    const safeX = clamp(x, 72, W - 72);
+    const safeY = clamp(y - 24, 68, H - 64);
+
+    popups.push({
+      x: safeX,
+      y: safeY,
+      vy: -64,
+      text: label,
+      size: isGolden ? 20 : 17,
+      color: isGolden ? palette.goldTimeColor : palette.timeColor,
+      stroke: palette.textStroke,
+      life: 0.95,
+      maxLife: 0.95,
+    });
+
+    ensureLoop();
+  }
+
+  function spawnBanner(text, colorHex, theme) {
+    if (!ctx || !text) return;
+    const palette = getPalette(theme);
+    popups.push({
+      x: W * 0.5,
+      y: H * 0.34,
+      vy: -26,
+      text,
+      size: 26,
+      color: colorHex || palette.bigScoreColor,
+      stroke: palette.textStroke,
+      life: 1.05,
+      maxLife: 1.05,
+    });
+
+    ensureLoop();
+  }
+
+  function spawnClearBurst(items, bounds, count, combo, theme, extra = null) {
     if (!ctx || !items || items.length === 0) return;
 
     const palette = getPalette(theme);
     const centerX = bounds ? (bounds.left + bounds.right) * 0.5 : items[0].x;
     const centerY = bounds ? (bounds.top + bounds.bottom) * 0.5 : items[0].y;
+    const hasGolden = items.some((it) => it.isGolden);
+    const bonusPts = extra && extra.bonusPts ? extra.bonusPts : 0;
 
     if (bounds) {
       flashes.push({
@@ -148,10 +210,10 @@
         y: bounds.top - 3,
         w: Math.max(24, bounds.right - bounds.left + 6),
         h: Math.max(24, bounds.bottom - bounds.top + 6),
-        fill: palette.flashFill,
-        stroke: palette.flashStroke,
-        life: 0.24,
-        maxLife: 0.24,
+        fill: hasGolden ? palette.goldFlashFill : palette.flashFill,
+        stroke: hasGolden ? palette.goldFlashStroke : palette.flashStroke,
+        life: hasGolden ? 0.32 : 0.24,
+        maxLife: hasGolden ? 0.32 : 0.24,
       });
     }
 
@@ -159,7 +221,7 @@
       const it = items[i];
       const dx = it.x - centerX;
       const spreadVx = clamp(dx * 1.4, -120, 120) + (Math.random() - 0.5) * 140;
-      const popVy = -(210 + Math.random() * 140 + (count >= 3 ? 45 : 0));
+      const popVy = -(210 + Math.random() * 140 + (count >= 3 || it.isGolden ? 55 : 0));
 
       apples.push({
         x: it.x,
@@ -168,6 +230,7 @@
         vy: popVy,
         size: it.size,
         value: it.value,
+        isGolden: Boolean(it.isGolden),
         angle: (Math.random() - 0.5) * 0.25,
         vr: (spreadVx >= 0 ? 1 : -1) * (2.6 + Math.random() * 4.4),
         gravity: 1180,
@@ -177,35 +240,37 @@
         palette,
       });
 
-      const sparkCount = count >= 3 ? 6 : 4;
+      const sparkCount = it.isGolden ? 10 : (count >= 3 ? 6 : 4);
+      const sparkPalette = it.isGolden ? palette.goldSparks : palette.sparkColors;
       for (let s = 0; s < sparkCount; s++) {
         const a = Math.random() * Math.PI * 2;
-        const sp = 70 + Math.random() * 170;
+        const sp = 75 + Math.random() * (it.isGolden ? 210 : 170);
         sparks.push({
           x: it.x,
           y: it.y,
           vx: Math.cos(a) * sp,
           vy: Math.sin(a) * sp - 40,
-          size: 2.2 + Math.random() * 2.6,
-          color: palette.sparkColors[Math.floor(Math.random() * palette.sparkColors.length)],
-          life: 0.32 + Math.random() * 0.24,
-          maxLife: 0.56,
+          size: (it.isGolden ? 2.8 : 2.2) + Math.random() * 2.6,
+          color: sparkPalette[Math.floor(Math.random() * sparkPalette.length)],
+          life: 0.34 + Math.random() * 0.26,
+          maxLife: 0.6,
         });
       }
     }
 
     const safeX = clamp(centerX, 56, W - 56);
     const safeY = clamp(centerY, 72, H - 56);
-    const bang = count >= 4 ? '!!' : (count === 3 ? '!' : '');
-    const scoreText = `+${count}${bang}`;
+    const totalPts = count + bonusPts;
+    const bang = count >= 4 || hasGolden ? '!!' : (count === 3 ? '!' : '');
+    const scoreText = `+${totalPts}${bang}`;
 
     popups.push({
       x: safeX,
       y: safeY,
       vy: -56,
       text: scoreText,
-      size: count >= 4 ? 30 : (count === 3 ? 26 : 22),
-      color: count >= 3 ? palette.bigScoreColor : palette.scoreColor,
+      size: count >= 4 || hasGolden ? 30 : (count === 3 ? 26 : 22),
+      color: count >= 3 || hasGolden ? palette.bigScoreColor : palette.scoreColor,
       stroke: palette.textStroke,
       life: 0.78,
       maxLife: 0.78,
@@ -229,7 +294,6 @@
   }
 
   function drawPoppingApple(a) {
-    // Matches the airy 82% flat-soft apple silhouette on the board
     const r = a.size * 0.41;
     const age = a.maxLife - a.life;
     const popScale = age < 0.08 ? 1 + (age / 0.08) * 0.16 : Math.max(0.86, 1.16 - (age - 0.08) * 0.25);
@@ -244,9 +308,9 @@
     if (a.theme === 'focus') {
       const box = a.size * 0.84;
       drawRoundedRect(-box * 0.5, -box * 0.5, box, box, box * 0.26);
-      ctx.fillStyle = a.palette.tileBg;
+      ctx.fillStyle = a.isGolden ? '#f59e0b' : a.palette.tileBg;
       ctx.fill();
-      ctx.strokeStyle = a.palette.tileBorder;
+      ctx.strokeStyle = a.isGolden ? '#b45309' : a.palette.tileBorder;
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
@@ -257,25 +321,24 @@
       ctx.fillText(String(a.value), 0, 0.5);
     } else {
       const grad = ctx.createLinearGradient(-r * 0.6, -r, r * 0.6, r);
-      grad.addColorStop(0, a.palette.appleTop);
-      grad.addColorStop(1, a.palette.appleBottom);
+      grad.addColorStop(0, a.isGolden ? a.palette.goldTop : a.palette.appleTop);
+      grad.addColorStop(1, a.isGolden ? a.palette.goldBottom : a.palette.appleBottom);
 
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle tucked leaf accent
       ctx.save();
       ctx.translate(r * 0.28, -r * 0.74);
       ctx.rotate(-0.35);
-      ctx.fillStyle = a.palette.leaf;
+      ctx.fillStyle = a.isGolden ? '#fef08a' : a.palette.leaf;
       ctx.beginPath();
       ctx.ellipse(0, 0, r * 0.24, r * 0.13, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = a.isGolden ? '#451a03' : '#ffffff';
       ctx.font = `900 ${Math.max(12, Math.floor(a.size * 0.48))}px "Pretendard", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -387,6 +450,8 @@
   window.AppleFX = {
     spawnClearBurst,
     spawnPenalty,
+    spawnTimeBonus,
+    spawnBanner,
     clear,
   };
 })();
