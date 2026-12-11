@@ -6,15 +6,17 @@
   const FX = window.AppleFX;
 
   const STORAGE_KEY = 'apple_ten_v1';
-  const CORE_RATIO = 0.62;
-  const GRID_GAP = 3;
+  // Visual apple is 82% of the cell; 74% core hitbox sits just inside the visible rim
+  // so entering an apple grabs reliably while skimming the generous gap never clips neighbors.
+  const CORE_RATIO = 0.74;
+  const RELEASE_SLIP_MS = 90;
   const COMBO_WINDOW_MS = 3000;
   const MAX_HISTORY = 20;
 
   const THEMES = [
-    { id: 'cream', shortLabel: '크림', themeColor: '#faf6ef' },
-    { id: 'slate', shortLabel: '다크', themeColor: '#111620' },
-    { id: 'focus', shortLabel: '집중', themeColor: '#f3f4f6' },
+    { id: 'cream', shortLabel: '크림', themeColor: '#faf7f2' },
+    { id: 'slate', shortLabel: '다크', themeColor: '#0f141e' },
+    { id: 'focus', shortLabel: '집중', themeColor: '#f4f5f7' },
   ];
 
   const MODE_META = {
@@ -35,6 +37,7 @@
   const ui = {
     themeMeta: document.querySelector('meta[name="theme-color"]'),
     hudScore: document.getElementById('hud-score'),
+    hudTotal: document.getElementById('hud-total'),
     hudTime: document.getElementById('hud-time'),
     hudMode: document.getElementById('hud-mode'),
     hudMoves: document.getElementById('hud-moves'),
@@ -71,8 +74,13 @@
     challengeText: document.getElementById('challenge-text'),
     clearChallengeBtn: document.getElementById('clear-challenge-btn'),
     modeTabs: Array.from(document.querySelectorAll('.mode-tab')),
+    scalePicker: document.getElementById('scale-picker'),
+    scaleChips: Array.from(document.querySelectorAll('[data-scale]')),
     diffPicker: document.getElementById('diff-picker'),
-    diffChips: Array.from(document.querySelectorAll('.diff-chip')),
+    diffChips: Array.from(document.querySelectorAll('[data-diff]')),
+    diffTimeEasy: document.getElementById('diff-time-easy'),
+    diffTimeNormal: document.getElementById('diff-time-normal'),
+    diffTimeHard: document.getElementById('diff-time-hard'),
     diffNote: document.getElementById('diff-note'),
     bestLabel: document.getElementById('best-label'),
     bestScore: document.getElementById('best-score'),
@@ -102,9 +110,9 @@
 
     statsOverlay: document.getElementById('stats-overlay'),
     closeStatsBtn: document.getElementById('close-stats-btn'),
-    statBestEasy: document.getElementById('stat-best-easy'),
-    statBestNormal: document.getElementById('stat-best-normal'),
-    statBestHard: document.getElementById('stat-best-hard'),
+    statBestMini: document.getElementById('stat-best-mini'),
+    statBestCompact: document.getElementById('stat-best-compact'),
+    statBestClassic: document.getElementById('stat-best-classic'),
     statBestDaily: document.getElementById('stat-best-daily'),
     statBestZen: document.getElementById('stat-best-zen'),
     statTotalGames: document.getElementById('stat-total-games'),
@@ -118,6 +126,7 @@
   let meta = loadMeta();
   let activeChallenge = parseChallengeParams();
   let selectedMode = activeChallenge.hasChallenge ? 'classic' : meta.lastMode;
+  let selectedScale = activeChallenge.hasChallenge ? activeChallenge.scale : meta.scale;
   let selectedDifficulty = activeChallenge.hasChallenge ? activeChallenge.difficulty : meta.difficulty;
   let clearHistoryArmed = false;
   let clearHistoryTimer = null;
@@ -130,10 +139,12 @@
     const today = Engine.getKstDateString();
     const defaults = {
       bestScore: 0,
+      bestByScaleDiff: {
+        mini_easy: 0, mini_normal: 0, mini_hard: 0,
+        compact_easy: 0, compact_normal: 0, compact_hard: 0,
+        classic_easy: 0, classic_normal: 0, classic_hard: 0,
+      },
       bestByMode: {
-        classicEasy: 0,
-        classicNormal: 0,
-        classicHard: 0,
         dailyAllTime: 0,
         zen: 0,
       },
@@ -144,6 +155,7 @@
       theme: 'cream',
       muted: false,
       lastMode: 'classic',
+      scale: 'classic',
       difficulty: 'normal',
     };
     try {
@@ -152,19 +164,25 @@
       const p = JSON.parse(raw);
       const validTheme = THEMES.some((t) => t.id === p.theme) ? p.theme : 'cream';
       const validMode = ['classic', 'daily', 'zen'].includes(p.lastMode) ? p.lastMode : 'classic';
+      const validScale = Engine.normalizeScale(p.scale);
       const validDiff = Engine.normalizeDifficulty(p.difficulty);
-      const legacyClassic = Math.max(
+
+      const bsd = Object.assign({}, defaults.bestByScaleDiff, p.bestByScaleDiff || {});
+      // Migrate legacy classic difficulty bests seamlessly
+      bsd.classic_easy = Math.max(bsd.classic_easy, Number(p.bestByMode && p.bestByMode.classicEasy) || 0);
+      bsd.classic_normal = Math.max(
+        bsd.classic_normal,
         Number(p.bestScore) || 0,
         Number(p.bestByMode && p.bestByMode.classic) || 0,
         Number(p.bestByMode && p.bestByMode.classicNormal) || 0
       );
+      bsd.classic_hard = Math.max(bsd.classic_hard, Number(p.bestByMode && p.bestByMode.classicHard) || 0);
+
       const dailyObj = p.dailyBest && typeof p.dailyBest === 'object' ? p.dailyBest : { date: today, score: 0 };
       return {
-        bestScore: legacyClassic,
+        bestScore: bsd.classic_normal,
+        bestByScaleDiff: bsd,
         bestByMode: {
-          classicEasy: Number(p.bestByMode && p.bestByMode.classicEasy) || 0,
-          classicNormal: legacyClassic,
-          classicHard: Number(p.bestByMode && p.bestByMode.classicHard) || 0,
           dailyAllTime: Number(p.bestByMode && p.bestByMode.dailyAllTime) || 0,
           zen: Number(p.bestByMode && p.bestByMode.zen) || 0,
         },
@@ -178,6 +196,7 @@
         theme: validTheme,
         muted: Boolean(p.muted),
         lastMode: validMode,
+        scale: validScale,
         difficulty: validDiff,
       };
     } catch {
@@ -187,7 +206,7 @@
 
   function saveMeta() {
     try {
-      meta.bestScore = meta.bestByMode.classicNormal;
+      meta.bestScore = meta.bestByScaleDiff.classic_normal;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(meta));
     } catch {
       // ignore storage errors
@@ -199,10 +218,21 @@
     return meta.dailyBest.date === today ? meta.dailyBest.score : 0;
   }
 
-  function getClassicBest(diffId) {
-    if (diffId === 'easy') return meta.bestByMode.classicEasy;
-    if (diffId === 'hard') return meta.bestByMode.classicHard;
-    return meta.bestByMode.classicNormal;
+  function getScaleDiffKey(scaleId, diffId) {
+    return `${Engine.normalizeScale(scaleId)}_${Engine.normalizeDifficulty(diffId)}`;
+  }
+
+  function getClassicBest(scaleId, diffId) {
+    return meta.bestByScaleDiff[getScaleDiffKey(scaleId, diffId)] || 0;
+  }
+
+  function getScaleOverallBest(scaleId) {
+    const s = Engine.normalizeScale(scaleId);
+    return Math.max(
+      meta.bestByScaleDiff[`${s}_easy`] || 0,
+      meta.bestByScaleDiff[`${s}_normal`] || 0,
+      meta.bestByScaleDiff[`${s}_hard`] || 0
+    );
   }
 
   function parseChallengeParams() {
@@ -210,33 +240,37 @@
       const params = new URLSearchParams(window.location.search);
       let rawSeed = Engine.sanitizeSeed(params.get('seed'));
       let diffParam = params.get('diff');
+      const scaleParam = params.get('scale');
 
-      // Also support optional E-/N-/H- seed prefixes
       if (!diffParam && /^[ENH]-/.test(rawSeed)) {
         diffParam = rawSeed[0];
         rawSeed = rawSeed.slice(2);
       }
 
       const difficulty = Engine.normalizeDifficulty(diffParam);
+      const scale = Engine.normalizeScale(scaleParam);
       const rawTarget = Number(params.get('target'));
       const targetScore = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.floor(rawTarget) : 0;
       return {
         hasChallenge: Boolean(rawSeed),
         seed: rawSeed,
         difficulty,
+        scale,
         targetScore,
       };
     } catch {
-      return { hasChallenge: false, seed: '', difficulty: 'normal', targetScore: 0 };
+      return { hasChallenge: false, seed: '', difficulty: 'normal', scale: 'classic', targetScore: 0 };
     }
   }
 
-  function buildChallengeUrl(seed, difficulty, score = 0) {
+  function buildChallengeUrl(seed, difficulty, scale, score = 0) {
     const cleanSeed = Engine.sanitizeSeed(seed) || Engine.generateSeed();
     const cleanDiff = Engine.normalizeDifficulty(difficulty);
+    const cleanScale = Engine.normalizeScale(scale);
     const base = `${window.location.origin}${window.location.pathname}`;
     const params = new URLSearchParams();
     params.set('seed', cleanSeed);
+    if (cleanScale !== 'classic') params.set('scale', cleanScale);
     if (cleanDiff !== 'normal') params.set('diff', cleanDiff);
     if (score > 0) params.set('target', String(Math.floor(score)));
     return `${base}?${params.toString()}`;
@@ -283,11 +317,19 @@
     syncMuteUI();
   }
 
+  function formatBoardLayoutLabel(scaleCfg) {
+    const c = layout.isTransposed ? scaleCfg.rows : scaleCfg.cols;
+    const r = layout.isTransposed ? scaleCfg.cols : scaleCfg.rows;
+    return `${c} × ${r} (${layout.isTransposed ? '가로' : '세로'})`;
+  }
+
   function syncTitleUI() {
     const today = Engine.getKstDateString();
     const modeInfo = MODE_META[selectedMode] || MODE_META.classic;
     const isDaily = selectedMode === 'daily';
+    const effectiveScale = isDaily ? 'classic' : selectedScale;
     const effectiveDiff = isDaily ? 'normal' : selectedDifficulty;
+    const scaleCfg = Engine.getScaleConfig(effectiveScale);
     const diffCfg = Engine.getDifficultyConfig(effectiveDiff);
 
     ui.modeTabs.forEach((tab) => {
@@ -296,44 +338,55 @@
       tab.setAttribute('aria-selected', String(isAct));
     });
 
+    ui.scalePicker.classList.toggle('is-locked', isDaily);
+    ui.scaleChips.forEach((chip) => {
+      chip.classList.toggle('is-active', chip.dataset.scale === effectiveScale);
+    });
+
     ui.diffPicker.classList.toggle('is-locked', isDaily);
     ui.diffChips.forEach((chip) => {
       chip.classList.toggle('is-active', chip.dataset.diff === effectiveDiff);
     });
 
+    // Update difficulty chip durations dynamically for chosen board scale
+    ui.diffTimeEasy.textContent = `${scaleCfg.durations.easy}초`;
+    ui.diffTimeNormal.textContent = `${scaleCfg.durations.normal}초`;
+    ui.diffTimeHard.textContent = `${scaleCfg.durations.hard}초·암산`;
+
     ui.modeSubtitle.innerHTML = modeInfo.subtitle;
     if (isDaily) {
-      ui.diffNote.innerHTML = '데일리 모드는 전원 동일 조건(<strong>노멀 120초</strong>)으로 고정됩니다';
+      ui.diffNote.innerHTML = '데일리 모드는 전원 동일 조건(<strong>10×17 · 노멀 120초</strong>)으로 고정됩니다';
     } else if (selectedMode === 'zen') {
-      ui.diffNote.innerHTML = `젠 보드 분포: <strong>${diffCfg.label}</strong> (${effectiveDiff === 'hard' ? '합계 숨김 · 시간 무제한' : '시간 무제한 · 힌트 지원'})`;
+      ui.diffNote.innerHTML = `젠 연습 (${scaleCfg.dimsLabel} · <strong>${diffCfg.label}</strong>) · ${effectiveDiff === 'hard' ? '합계 숨김 · 시간 무제한' : '시간 무제한 · 힌트 지원'}`;
     } else {
-      ui.diffNote.innerHTML = diffCfg.desc;
+      ui.diffNote.innerHTML = diffCfg.desc(scaleCfg.durations[effectiveDiff]);
     }
 
     if (isDaily) {
       ui.bestLabel.textContent = 'TODAY BEST';
-      ui.bestScore.textContent = String(getTodayDailyBest());
+      ui.bestScore.textContent = `${getTodayDailyBest()}/170`;
       ui.secondStatLabel.textContent = 'KST DATE';
       ui.layoutLabel.textContent = today;
     } else if (selectedMode === 'zen') {
       ui.bestLabel.textContent = 'ZEN BEST';
       ui.bestScore.textContent = String(meta.bestByMode.zen);
       ui.secondStatLabel.textContent = 'BOARD';
-      ui.layoutLabel.textContent = layout.isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+      ui.layoutLabel.textContent = formatBoardLayoutLabel(scaleCfg);
     } else {
-      ui.bestLabel.textContent = `${diffCfg.label} BEST`;
-      ui.bestScore.textContent = String(getClassicBest(effectiveDiff));
+      ui.bestLabel.textContent = `${scaleCfg.label}·${diffCfg.shortLabel} BEST`;
+      ui.bestScore.textContent = `${getClassicBest(effectiveScale, effectiveDiff)}/${scaleCfg.totalCells}`;
       ui.secondStatLabel.textContent = 'BOARD';
-      ui.layoutLabel.textContent = layout.isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+      ui.layoutLabel.textContent = formatBoardLayoutLabel(scaleCfg);
     }
 
     if (activeChallenge.hasChallenge) {
+      const chScale = Engine.getScaleConfig(activeChallenge.scale);
       const chDiff = Engine.getDifficultyConfig(activeChallenge.difficulty);
       ui.challengeBanner.hidden = false;
       const targetPart = activeChallenge.targetScore > 0
         ? ` · 목표 ${activeChallenge.targetScore}점`
         : '';
-      ui.challengeText.textContent = `시드 #${activeChallenge.seed} · ${chDiff.label}${targetPart}`;
+      ui.challengeText.textContent = `#${activeChallenge.seed} · ${chScale.dimsLabel} · ${chDiff.label}${targetPart}`;
       ui.startBtn.textContent = '도전 시작';
     } else {
       ui.challengeBanner.hidden = true;
@@ -345,6 +398,10 @@
   let state = {
     phase: 'title', // 'title' | 'playing' | 'gameover' | 'review'
     gameMode: 'classic', // 'classic' | 'daily' | 'zen'
+    scale: 'classic', // 'mini' | 'compact' | 'classic'
+    rows: 17,
+    cols: 10,
+    totalCells: 170,
     difficulty: 'normal', // 'easy' | 'normal' | 'hard'
     duration: 120,
     hideSum: false,
@@ -353,7 +410,7 @@
     seed: '',
     targetScore: 0,
     isChallenge: false,
-    board: new Uint8Array(Engine.TOTAL_CELLS),
+    board: new Uint8Array(170),
     analyzer: null,
     validMoves: 0,
     score: 0,
@@ -373,15 +430,16 @@
 
   let layout = {
     isTransposed: false,
-    viewRows: Engine.CANONICAL_ROWS,
-    viewCols: Engine.CANONICAL_COLS,
+    viewRows: 17,
+    viewCols: 10,
     cellSize: 32,
-    gap: GRID_GAP,
+    gap: 4,
   };
 
-  let cellEls = new Array(Engine.TOTAL_CELLS);
+  let cellEls = [];
   let highlightedIndices = [];
 
+  // Active pointer drag state with 90ms exact-10 release slip buffer
   let drag = {
     active: false,
     pointerId: null,
@@ -392,6 +450,10 @@
     currY: 0,
     selection: null,
     wasExactTen: false,
+    lastExactTen: null,
+    lastExactTenTs: 0,
+    lastExactTenX: 0,
+    lastExactTenY: 0,
   };
 
   function clamp(v, min, max) {
@@ -406,34 +468,41 @@
   }
 
   function computeLayout() {
+    const scaleCfg = Engine.getScaleConfig(state.scale);
+    const gap = scaleCfg.gap;
+    const rows = state.rows;
+    const cols = state.cols;
+
     const rect = ui.boardStage.getBoundingClientRect();
-    const availW = Math.max(200, rect.width - 16);
-    const availH = Math.max(200, rect.height - 16);
+    const availW = Math.max(200, rect.width - 14);
+    const availH = Math.max(200, rect.height - 14);
 
     const portraitCell = Math.min(
-      (availW - (Engine.CANONICAL_COLS - 1) * GRID_GAP) / Engine.CANONICAL_COLS,
-      (availH - (Engine.CANONICAL_ROWS - 1) * GRID_GAP) / Engine.CANONICAL_ROWS
+      (availW - (cols - 1) * gap) / cols,
+      (availH - (rows - 1) * gap) / rows
     );
     const landscapeCell = Math.min(
-      (availW - (Engine.CANONICAL_ROWS - 1) * GRID_GAP) / Engine.CANONICAL_ROWS,
-      (availH - (Engine.CANONICAL_COLS - 1) * GRID_GAP) / Engine.CANONICAL_COLS
+      (availW - (rows - 1) * gap) / rows,
+      (availH - (cols - 1) * gap) / cols
     );
 
     const isTransposed = landscapeCell > portraitCell * 1.04;
-    const viewCols = isTransposed ? Engine.CANONICAL_ROWS : Engine.CANONICAL_COLS;
-    const viewRows = isTransposed ? Engine.CANONICAL_COLS : Engine.CANONICAL_ROWS;
-    const cellSize = Math.max(18, Math.floor(isTransposed ? landscapeCell : portraitCell));
+    const viewCols = isTransposed ? rows : cols;
+    const viewRows = isTransposed ? cols : rows;
+    const rawCell = isTransposed ? landscapeCell : portraitCell;
+    const cellSize = clamp(Math.floor(rawCell), 18, 64);
 
-    layout = { isTransposed, viewRows, viewCols, cellSize, gap: GRID_GAP };
+    layout = { isTransposed, viewRows, viewCols, cellSize, gap };
 
     ui.boardGrid.style.setProperty('--cell-size', `${cellSize}px`);
-    ui.boardGrid.style.setProperty('--cell-font', `${Math.max(12, Math.floor(cellSize * 0.52))}px`);
-    ui.boardGrid.style.gap = `${GRID_GAP}px`;
+    ui.boardGrid.style.setProperty('--cell-font', `${Math.max(12, Math.floor(cellSize * 0.49))}px`);
+    ui.boardGrid.style.gap = `${gap}px`;
     ui.boardGrid.style.gridTemplateColumns = `repeat(${viewCols}, ${cellSize}px)`;
     ui.boardGrid.style.gridTemplateRows = `repeat(${viewRows}, ${cellSize}px)`;
 
     if (selectedMode !== 'daily') {
-      ui.layoutLabel.textContent = isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+      const titleScaleCfg = Engine.getScaleConfig(selectedScale);
+      ui.layoutLabel.textContent = formatBoardLayoutLabel(titleScaleCfg);
     }
 
     if (state.phase === 'review') {
@@ -445,12 +514,12 @@
 
   function renderBoardDOM() {
     const frag = document.createDocumentFragment();
-    cellEls = new Array(Engine.TOTAL_CELLS);
+    cellEls = new Array(state.totalCells);
 
     for (let vr = 0; vr < layout.viewRows; vr++) {
       for (let vc = 0; vc < layout.viewCols; vc++) {
         const { r, c } = Engine.viewToCanonical(vr, vc, layout.isTransposed);
-        const idx = r * Engine.CANONICAL_COLS + c;
+        const idx = r * state.cols + c;
         const val = state.board[idx];
 
         const cell = document.createElement('div');
@@ -490,9 +559,10 @@
     }
     const v = Engine.canonicalRectToView(move.r1, move.c1, move.r2, move.c2, layout.isTransposed);
     const step = layout.cellSize + layout.gap;
-    const framePad = 6;
-    const left = framePad + v.vc1 * step - 2;
-    const top = framePad + v.vr1 * step - 2;
+    const baseLeft = ui.boardGrid.offsetLeft;
+    const baseTop = ui.boardGrid.offsetTop;
+    const left = baseLeft + v.vc1 * step - 2;
+    const top = baseTop + v.vr1 * step - 2;
     const width = (v.vc2 - v.vc1 + 1) * layout.cellSize + (v.vc2 - v.vc1) * layout.gap + 4;
     const height = (v.vr2 - v.vr1 + 1) * layout.cellSize + (v.vr2 - v.vr1) * layout.gap + 4;
 
@@ -531,7 +601,7 @@
     const move = list[idx];
 
     const targetSet = new Set(move.indices);
-    for (let i = 0; i < Engine.TOTAL_CELLS; i++) {
+    for (let i = 0; i < state.totalCells; i++) {
       const el = cellEls[i];
       if (!el || state.board[i] === 0) continue;
       const isTarget = targetSet.has(i);
@@ -606,19 +676,28 @@
 
   function initBoard(options = {}) {
     const gameMode = options.gameMode || 'classic';
+    const scale = gameMode === 'daily'
+      ? 'classic'
+      : Engine.normalizeScale(options.scale || selectedScale);
     const difficulty = gameMode === 'daily'
       ? 'normal'
       : Engine.normalizeDifficulty(options.difficulty || selectedDifficulty);
+
     const diffCfg = Engine.getDifficultyConfig(difficulty);
+    const duration = Engine.getDurationFor(scale, difficulty);
     const today = Engine.getKstDateString();
     const seedToUse = gameMode === 'daily'
       ? Engine.getDailySeed(today)
       : (options.seed || '');
 
-    const created = Engine.createCanonicalBoard(seedToUse, difficulty);
+    const created = Engine.createCanonicalBoard(seedToUse, difficulty, scale);
     state.gameMode = gameMode;
+    state.scale = created.scale;
+    state.rows = created.rows;
+    state.cols = created.cols;
+    state.totalCells = created.totalCells;
     state.difficulty = created.difficulty;
-    state.duration = diffCfg.duration;
+    state.duration = duration;
     state.hideSum = diffCfg.hideSum;
     state.penaltySec = gameMode === 'zen' ? 0 : diffCfg.penaltySec;
     state.dailyDate = gameMode === 'daily' ? today : '';
@@ -626,14 +705,14 @@
     state.targetScore = Number(options.targetScore) > 0 ? Math.floor(options.targetScore) : 0;
     state.isChallenge = Boolean(options.isChallenge);
     state.board = created.board;
-    state.analyzer = Engine.createAnalyzer(state.board);
+    state.analyzer = Engine.createAnalyzer(state.board, state.rows, state.cols);
     state.validMoves = state.analyzer.scanValidMoves().count;
     state.score = 0;
     state.maxClear = 0;
     state.combo = 0;
     state.maxCombo = 1;
     state.lastClearTs = 0;
-    state.timeLeft = diffCfg.duration;
+    state.timeLeft = duration;
     state.elapsed = 0;
     state.lastUrgentSec = 11;
     state.hintsUsed = 0;
@@ -672,14 +751,9 @@
     let isNewBest = false;
 
     if (state.gameMode === 'classic') {
-      if (state.difficulty === 'easy' && state.score > meta.bestByMode.classicEasy) {
-        meta.bestByMode.classicEasy = state.score;
-        isNewBest = true;
-      } else if (state.difficulty === 'hard' && state.score > meta.bestByMode.classicHard) {
-        meta.bestByMode.classicHard = state.score;
-        isNewBest = true;
-      } else if (state.difficulty === 'normal' && state.score > meta.bestByMode.classicNormal) {
-        meta.bestByMode.classicNormal = state.score;
+      const key = getScaleDiffKey(state.scale, state.difficulty);
+      if (state.score > (meta.bestByScaleDiff[key] || 0)) {
+        meta.bestByScaleDiff[key] = state.score;
         isNewBest = true;
       }
     } else if (isDaily) {
@@ -706,6 +780,8 @@
     const entry = {
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       mode: state.gameMode,
+      scale: state.scale,
+      totalCells: state.totalCells,
       difficulty: state.difficulty,
       seed: state.seed,
       score: state.score,
@@ -733,7 +809,6 @@
     clearDragVisuals();
     Audio.playGameOver(reason);
 
-    // Compute top missed combinations before showing Game Over
     state.missedMoves = state.validMoves > 0 ? state.analyzer.getTopMissedMoves(8) : [];
     state.reviewIdx = 0;
 
@@ -742,7 +817,7 @@
 
     if (reason === 'perfect') {
       ui.overEyebrow.textContent = 'ALL CLEAR';
-      ui.overTitle.textContent = 'PERFECT 170!';
+      ui.overTitle.textContent = `PERFECT ${state.totalCells}!`;
     } else if (reason === 'deadlock') {
       ui.overEyebrow.textContent = 'NO MOVES LEFT';
       ui.overTitle.textContent = '더 이상 조합 없음';
@@ -770,16 +845,16 @@
     }
 
     const modeName = MODE_META[state.gameMode].label;
+    const scaleCfg = Engine.getScaleConfig(state.scale);
     const diffLabel = Engine.getDifficultyConfig(state.difficulty).label;
     ui.finalSeed.textContent = state.gameMode === 'daily'
-      ? `데일리 · SEED #${state.seed}`
-      : `${modeName} · ${diffLabel} · SEED #${state.seed}`;
+      ? `데일리 · 10×17 · SEED #${state.seed}`
+      : `${modeName} · ${scaleCfg.dimsLabel} · ${diffLabel} · SEED #${state.seed}`;
 
-    ui.finalRate.textContent = `${Math.round((state.score / Engine.TOTAL_CELLS) * 100)}%`;
+    ui.finalRate.textContent = `${Math.round((state.score / state.totalCells) * 100)}%`;
     ui.finalCombo.textContent = `x${state.maxCombo}`;
     ui.finalMaxClear.textContent = `${state.maxClear}개`;
 
-    // Show Missed-Move Review CTA if there were remaining moves
     if (state.missedMoves.length > 0) {
       const topMove = state.missedMoves[0];
       ui.reviewMissedBtn.hidden = false;
@@ -796,18 +871,20 @@
 
   function updateHud(nowTs = performance.now()) {
     ui.hudScore.textContent = String(state.score);
+    ui.hudTotal.textContent = `/${state.totalCells}`;
 
     const modeName = MODE_META[state.gameMode].label;
+    const scaleCfg = Engine.getScaleConfig(state.scale);
     const diffCfg = Engine.getDifficultyConfig(state.difficulty);
     ui.hudMode.textContent = state.gameMode === 'daily'
-      ? '데일리'
-      : `${modeName} · ${diffCfg.shortLabel}`;
+      ? '데일리 · 10×17'
+      : `${modeName} · ${scaleCfg.dimsLabel} · ${diffCfg.shortLabel}`;
     ui.hudMode.classList.toggle('is-hard-badge', state.difficulty === 'hard' && state.gameMode !== 'daily');
 
     if (state.gameMode === 'zen') {
       ui.hudTime.textContent = formatMmSs(state.elapsed);
       ui.hudTime.classList.remove('is-urgent');
-      ui.zenMeta.textContent = `젠(${diffCfg.shortLabel}) · 힌트 ${state.hintsUsed}회`;
+      ui.zenMeta.textContent = `젠(${scaleCfg.dimsLabel}·${diffCfg.shortLabel}) · 힌트 ${state.hintsUsed}회`;
     } else {
       const t = Math.max(0, state.timeLeft);
       ui.hudTime.textContent = t.toFixed(1);
@@ -837,7 +914,7 @@
     }
   }
 
-  // O(1) 62% Inner Core Selection Math
+  // O(1) 74% Inner Core Selection Math (aligns tightly to 82% visual apple rim)
   function computeCoreSelection(rx0, ry0, rx1, ry1) {
     const rect = drag.gridRect;
     const step = layout.cellSize + layout.gap;
@@ -888,6 +965,8 @@
     drag.pointerId = null;
     drag.selection = null;
     drag.wasExactTen = false;
+    drag.lastExactTen = null;
+    drag.lastExactTenTs = 0;
     clearHighlightedCells();
     ui.dragBox.hidden = true;
     ui.dragBox.classList.remove('is-match', 'is-over');
@@ -897,7 +976,7 @@
 
   function updateDragVisuals() {
     const rect = drag.gridRect;
-    const pad = 10;
+    const pad = 12;
     const x1 = clamp(drag.startX, rect.left - pad, rect.right + pad);
     const y1 = clamp(drag.startY, rect.top - pad, rect.bottom + pad);
     const x2 = clamp(drag.currX, rect.left - pad, rect.right + pad);
@@ -929,14 +1008,22 @@
       return;
     }
 
-    // Hard mode: pure mental math (no sum badge, no green/red giveaway while dragging)
+    // Record exact-10 snapshot for 90ms thumb release slip forgiveness
+    if (sel.sum === Engine.TARGET_SUM) {
+      drag.lastExactTen = sel;
+      drag.lastExactTenTs = performance.now();
+      drag.lastExactTenX = drag.currX;
+      drag.lastExactTenY = drag.currY;
+    }
+
+    // Hard mode: mental math (no sum badge, no green/red giveaway while dragging)
     if (state.hideSum) {
       drag.wasExactTen = false;
       ui.dragBox.classList.remove('is-match', 'is-over');
       ui.sumBadge.hidden = true;
 
       for (let r = sel.cr1; r <= sel.cr2; r++) {
-        const rowOffset = r * Engine.CANONICAL_COLS;
+        const rowOffset = r * state.cols;
         for (let c = sel.cc1; c <= sel.cc2; c++) {
           const idx = rowOffset + c;
           if (state.board[idx] > 0) {
@@ -964,7 +1051,7 @@
 
     const cellClass = isMatch ? 'is-match' : (isOver ? 'is-over' : 'is-selected');
     for (let r = sel.cr1; r <= sel.cr2; r++) {
-      const rowOffset = r * Engine.CANONICAL_COLS;
+      const rowOffset = r * state.cols;
       for (let c = sel.cc1; c <= sel.cc2; c++) {
         const idx = rowOffset + c;
         if (state.board[idx] > 0) {
@@ -992,14 +1079,26 @@
   }
 
   function commitSelection() {
-    const sel = drag.selection;
+    let sel = drag.selection;
+
+    // 90ms exact-10 release slip forgiveness: prevents thumb lift-off jitter from cancelling a hit
+    if (!sel || sel.sum !== Engine.TARGET_SUM) {
+      const now = performance.now();
+      if (drag.lastExactTen && (now - drag.lastExactTenTs) <= RELEASE_SLIP_MS) {
+        const slipDist = Math.hypot(drag.currX - drag.lastExactTenX, drag.currY - drag.lastExactTenY);
+        const maxSlipPx = Math.max(16, layout.cellSize * 0.48);
+        if (slipDist <= maxSlipPx) {
+          sel = drag.lastExactTen;
+        }
+      }
+    }
+
     if (!sel) {
       clearDragVisuals();
       return;
     }
 
     if (sel.sum !== Engine.TARGET_SUM) {
-      // Hard mode penalty: only penalize intentional multi-apple wrong sums (ignore accidental 1-cell taps)
       const shouldPenalize = state.penaltySec > 0 && sel.count >= 2;
       const cx = sel.centerX;
       const cy = sel.centerY;
@@ -1018,7 +1117,7 @@
     let maxB = -Infinity;
 
     for (let r = sel.cr1; r <= sel.cr2; r++) {
-      const rowOffset = r * Engine.CANONICAL_COLS;
+      const rowOffset = r * state.cols;
       for (let c = sel.cc1; c <= sel.cc2; c++) {
         const idx = rowOffset + c;
         const val = state.board[idx];
@@ -1074,7 +1173,7 @@
       state.validMoves = scan.count;
       updateHud(now);
 
-      if (state.score >= Engine.TOTAL_CELLS) {
+      if (state.score >= state.totalCells) {
         endGame('perfect');
       } else if (state.validMoves === 0) {
         endGame('deadlock');
@@ -1084,9 +1183,9 @@
 
   // Stats & History Modal
   function renderStatsModal() {
-    ui.statBestEasy.textContent = String(meta.bestByMode.classicEasy);
-    ui.statBestNormal.textContent = String(meta.bestByMode.classicNormal);
-    ui.statBestHard.textContent = String(meta.bestByMode.classicHard);
+    ui.statBestMini.textContent = `${getScaleOverallBest('mini')}/60`;
+    ui.statBestCompact.textContent = `${getScaleOverallBest('compact')}/104`;
+    ui.statBestClassic.textContent = `${getScaleOverallBest('classic')}/170`;
     ui.statBestDaily.textContent = String(getTodayDailyBest());
     ui.statBestZen.textContent = String(meta.bestByMode.zen);
     ui.statTotalGames.textContent = `${meta.totalGames}판`;
@@ -1100,9 +1199,14 @@
     ui.historyList.innerHTML = meta.history
       .map((item) => {
         const mInfo = MODE_META[item.mode] || MODE_META.classic;
+        const scaleId = Engine.normalizeScale(item.scale);
+        const scaleCfg = Engine.getScaleConfig(scaleId);
         const diffId = Engine.normalizeDifficulty(item.difficulty);
         const diffLabel = Engine.getDifficultyConfig(diffId).shortLabel;
         const modeCls = item.mode === 'daily' ? ' is-daily' : (item.mode === 'zen' ? ' is-zen' : '');
+        const scaleBadge = item.mode !== 'daily'
+          ? `<span class="history-mode">${scaleCfg.dimsLabel}</span>`
+          : '';
         const diffBadge = item.mode !== 'daily'
           ? `<span class="history-mode${diffId === 'hard' ? ' is-hard' : ''}">${diffLabel}</span>`
           : '';
@@ -1113,13 +1217,14 @@
           <div class="history-item">
             <div class="history-main">
               <div class="history-top">
-                <span class="history-score">${item.score}점</span>
+                <span class="history-score">${item.score}/${item.totalCells || scaleCfg.totalCells}</span>
                 <span class="history-mode${modeCls}">${mInfo.label}</span>
+                ${scaleBadge}
                 ${diffBadge}
               </div>
               <div class="history-sub">최대 ${item.maxClear}개 · ${timeText} · #${item.seed}</div>
             </div>
-            <button type="button" class="history-play" data-replay-seed="${item.seed}" data-replay-mode="${item.mode}" data-replay-diff="${diffId}" data-replay-score="${item.score}">재도전</button>
+            <button type="button" class="history-play" data-replay-seed="${item.seed}" data-replay-mode="${item.mode}" data-replay-scale="${scaleId}" data-replay-diff="${diffId}" data-replay-score="${item.score}">재도전</button>
           </div>
         `;
       })
@@ -1144,7 +1249,8 @@
   }
 
   async function copyChallengeLink() {
-    const url = buildChallengeUrl(state.seed, state.difficulty, state.score);
+    const url = buildChallengeUrl(state.seed, state.difficulty, state.scale, state.score);
+    const scaleCfg = Engine.getScaleConfig(state.scale);
     const diffLabel = Engine.getDifficultyConfig(state.difficulty).shortLabel;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -1159,7 +1265,7 @@
         document.execCommand('copy');
         temp.remove();
       }
-      showToast(`도전 링크 복사 (${diffLabel} · #${state.seed} · 목표 ${state.score}점)`);
+      showToast(`도전 링크 복사 (${scaleCfg.dimsLabel} · ${diffLabel} · #${state.seed})`);
     } catch {
       showToast('링크 복사에 실패했어요.');
     }
@@ -1183,6 +1289,8 @@
     drag.currY = e.clientY;
     drag.selection = null;
     drag.wasExactTen = false;
+    drag.lastExactTen = null;
+    drag.lastExactTenTs = 0;
 
     updateDragVisuals();
   });
@@ -1227,9 +1335,9 @@
     }, 60);
   });
 
-  // Mode Tabs, Difficulty Chips & Challenge Controls
+  // Mode Tabs, Scale Chips, Difficulty Chips & Challenge Controls
   function clearIncomingChallenge(silent = false) {
-    activeChallenge = { hasChallenge: false, seed: '', difficulty: 'normal', targetScore: 0 };
+    activeChallenge = { hasChallenge: false, seed: '', difficulty: 'normal', scale: 'classic', targetScore: 0 };
     try {
       window.history.replaceState({}, '', window.location.pathname);
     } catch {
@@ -1251,6 +1359,29 @@
         clearIncomingChallenge(true);
         showToast(`${MODE_META[nextMode].label} 모드로 전환했어요.`);
       } else {
+        syncTitleUI();
+      }
+    });
+  });
+
+  ui.scaleChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (selectedMode === 'daily') return;
+      const nextScale = Engine.normalizeScale(chip.dataset.scale);
+      selectedScale = nextScale;
+      meta.scale = nextScale;
+      saveMeta();
+
+      if (activeChallenge.hasChallenge && nextScale !== activeChallenge.scale) {
+        clearIncomingChallenge(true);
+        showToast(`${Engine.getScaleConfig(nextScale).label} 보드로 전환했어요.`);
+      } else {
+        syncTitleUI();
+      }
+
+      // Live preview of the newly chosen scale behind the title overlay
+      if (state.phase === 'title') {
+        initBoard({ gameMode: selectedMode, scale: nextScale, difficulty: selectedDifficulty });
         syncTitleUI();
       }
     });
@@ -1279,6 +1410,7 @@
     if (activeChallenge.hasChallenge) {
       startGame({
         gameMode: 'classic',
+        scale: activeChallenge.scale,
         difficulty: activeChallenge.difficulty,
         seed: activeChallenge.seed,
         targetScore: activeChallenge.targetScore,
@@ -1287,6 +1419,7 @@
     } else {
       startGame({
         gameMode: selectedMode,
+        scale: selectedMode === 'daily' ? 'classic' : selectedScale,
         difficulty: selectedMode === 'daily' ? 'normal' : selectedDifficulty,
       });
     }
@@ -1328,6 +1461,7 @@
   ui.reviewRetryBtn.addEventListener('click', () => {
     startGame({
       gameMode: state.gameMode,
+      scale: state.scale,
       difficulty: state.difficulty,
       seed: state.seed,
       targetScore: state.targetScore || state.score,
@@ -1341,13 +1475,14 @@
     if (state.gameMode === 'daily') {
       startGame({ gameMode: 'daily' });
     } else {
-      startGame({ gameMode: state.gameMode, difficulty: state.difficulty });
+      startGame({ gameMode: state.gameMode, scale: state.scale, difficulty: state.difficulty });
     }
   });
 
   ui.retrySameBtn.addEventListener('click', () => {
     startGame({
       gameMode: state.gameMode,
+      scale: state.scale,
       difficulty: state.difficulty,
       seed: state.seed,
       targetScore: state.targetScore || state.score,
@@ -1387,10 +1522,12 @@
     if (!btn) return;
     const seed = btn.dataset.replaySeed;
     const mode = btn.dataset.replayMode || 'classic';
+    const scale = Engine.normalizeScale(btn.dataset.replayScale);
     const diff = Engine.normalizeDifficulty(btn.dataset.replayDiff);
     const prevScore = Number(btn.dataset.replayScore) || 0;
     startGame({
       gameMode: mode === 'zen' ? 'zen' : 'classic',
+      scale: mode === 'daily' ? 'classic' : scale,
       difficulty: mode === 'daily' ? 'normal' : diff,
       seed,
       targetScore: mode === 'zen' ? 0 : prevScore,
@@ -1441,6 +1578,7 @@
   syncMuteUI();
   initBoard({
     gameMode: activeChallenge.hasChallenge ? 'classic' : selectedMode,
+    scale: activeChallenge.hasChallenge ? activeChallenge.scale : selectedScale,
     difficulty: activeChallenge.hasChallenge ? activeChallenge.difficulty : selectedDifficulty,
     seed: activeChallenge.hasChallenge ? activeChallenge.seed : '',
     targetScore: activeChallenge.targetScore,

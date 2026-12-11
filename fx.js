@@ -74,7 +74,7 @@
         appleTop: '#fb7185',
         appleBottom: '#e11d48',
         leaf: '#34d399',
-        flashFill: 'rgba(52, 211, 153, 0.24)',
+        flashFill: 'rgba(52, 211, 153, 0.22)',
         flashStroke: '#34d399',
         sparkColors: ['#34d399', '#fbbf24', '#fb7185', '#f8fafc'],
         scoreColor: '#34d399',
@@ -89,7 +89,7 @@
         tileBg: '#10b981',
         tileBorder: '#059669',
         tileText: '#ffffff',
-        flashFill: 'rgba(16, 185, 129, 0.2)',
+        flashFill: 'rgba(16, 185, 129, 0.18)',
         flashStroke: '#059669',
         sparkColors: ['#10b981', '#f59e0b', '#111827'],
         scoreColor: '#059669',
@@ -100,12 +100,12 @@
       };
     }
     return {
-      appleTop: '#f25c61',
-      appleBottom: '#d9383e',
-      leaf: '#2f9e44',
-      flashFill: 'rgba(16, 185, 129, 0.22)',
+      appleTop: '#f06266',
+      appleBottom: '#dc454a',
+      leaf: '#38a169',
+      flashFill: 'rgba(16, 185, 129, 0.2)',
       flashStroke: '#10b981',
-      sparkColors: ['#10b981', '#f59e0b', '#f25c61', '#ffffff'],
+      sparkColors: ['#10b981', '#f59e0b', '#f06266', '#ffffff'],
       scoreColor: '#059669',
       bigScoreColor: '#d97706',
       comboColor: '#ea580c',
@@ -229,7 +229,8 @@
   }
 
   function drawPoppingApple(a) {
-    const r = a.size * 0.46;
+    // Matches the airy 82% flat-soft apple silhouette on the board
+    const r = a.size * 0.41;
     const age = a.maxLife - a.life;
     const popScale = age < 0.08 ? 1 + (age / 0.08) * 0.16 : Math.max(0.86, 1.16 - (age - 0.08) * 0.25);
     const alpha = a.life < 0.28 ? clamp(a.life / 0.28, 0, 1) : 1;
@@ -241,8 +242,8 @@
     ctx.globalAlpha = alpha;
 
     if (a.theme === 'focus') {
-      const box = a.size * 0.88;
-      drawRoundedRect(-box * 0.5, -box * 0.5, box, box, box * 0.24);
+      const box = a.size * 0.84;
+      drawRoundedRect(-box * 0.5, -box * 0.5, box, box, box * 0.26);
       ctx.fillStyle = a.palette.tileBg;
       ctx.fill();
       ctx.strokeStyle = a.palette.tileBorder;
@@ -250,14 +251,13 @@
       ctx.stroke();
 
       ctx.fillStyle = a.palette.tileText;
-      ctx.font = `900 ${Math.max(13, Math.floor(a.size * 0.56))}px "Pretendard", system-ui, sans-serif`;
+      ctx.font = `900 ${Math.max(13, Math.floor(a.size * 0.52))}px "Pretendard", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(a.value), 0, 1);
+      ctx.fillText(String(a.value), 0, 0.5);
     } else {
-      const grad = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r * 1.15);
-      grad.addColorStop(0, '#ff9aa0');
-      grad.addColorStop(0.35, a.palette.appleTop);
+      const grad = ctx.createLinearGradient(-r * 0.6, -r, r * 0.6, r);
+      grad.addColorStop(0, a.palette.appleTop);
       grad.addColorStop(1, a.palette.appleBottom);
 
       ctx.fillStyle = grad;
@@ -265,20 +265,21 @@
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
 
+      // Subtle tucked leaf accent
       ctx.save();
-      ctx.translate(r * 0.22, -r * 0.92);
-      ctx.rotate(-0.32);
+      ctx.translate(r * 0.28, -r * 0.74);
+      ctx.rotate(-0.35);
       ctx.fillStyle = a.palette.leaf;
       ctx.beginPath();
-      ctx.ellipse(0, 0, r * 0.28, r * 0.15, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, r * 0.24, r * 0.13, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 ${Math.max(12, Math.floor(a.size * 0.52))}px "Pretendard", system-ui, sans-serif`;
+      ctx.font = `900 ${Math.max(12, Math.floor(a.size * 0.48))}px "Pretendard", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(a.value), 0, 1);
+      ctx.fillText(String(a.value), 0, 0.5);
     }
 
     ctx.restore();

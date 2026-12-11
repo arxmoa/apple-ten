@@ -1,11 +1,45 @@
 (() => {
   'use strict';
 
-  const CANONICAL_ROWS = 17;
-  const CANONICAL_COLS = 10;
-  const TOTAL_CELLS = CANONICAL_ROWS * CANONICAL_COLS;
   const TARGET_SUM = 10;
   const SEED_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+  // 3 Board Scale Presets (canonical portrait rows x cols; auto-transposes on landscape)
+  const BOARD_SCALES = {
+    mini: {
+      id: 'mini',
+      label: '미니',
+      dimsLabel: '6×10',
+      rows: 10,
+      cols: 6,
+      totalCells: 60,
+      gap: 6,
+      durations: { easy: 65, normal: 50, hard: 40 },
+      minAdjacentPairs: { easy: 7, normal: 6, hard: 5 },
+    },
+    compact: {
+      id: 'compact',
+      label: '컴팩트',
+      dimsLabel: '8×13',
+      rows: 13,
+      cols: 8,
+      totalCells: 104,
+      gap: 5,
+      durations: { easy: 100, normal: 80, hard: 60 },
+      minAdjacentPairs: { easy: 11, normal: 9, hard: 7 },
+    },
+    classic: {
+      id: 'classic',
+      label: '클래식',
+      dimsLabel: '10×17',
+      rows: 17,
+      cols: 10,
+      totalCells: 170,
+      gap: 4,
+      durations: { easy: 150, normal: 120, hard: 90 },
+      minAdjacentPairs: { easy: 16, normal: 12, hard: 10 },
+    },
+  };
 
   // Difficulty presets (all satisfy 9<=1 & 8<=2+floor((1-9)/2) & sum%10===0)
   const DIFFICULTIES = {
@@ -13,39 +47,47 @@
       id: 'easy',
       label: '이지',
       shortLabel: '이지',
-      duration: 150,
       hideSum: false,
       penaltySec: 0,
-      minAdjacentPairs: 16,
-      // Heavy on 1~5, lighter on 8~9 for smooth multi-apple chains
       weights: [14, 14, 14, 14, 14, 10, 9, 6, 5],
-      desc: '150초 · 낮은 숫자 비중 확대 · 3~5개 연쇄 입문',
+      desc(sec) {
+        return `${sec}초 · 낮은 숫자 비중 확대 · 3~5개 연쇄 입문`;
+      },
     },
     normal: {
       id: 'normal',
       label: '노멀',
       shortLabel: '노멀',
-      duration: 120,
       hideSum: false,
       penaltySec: 0,
-      minAdjacentPairs: 12,
-      // Balanced classic distribution with fair 9<=1 / 8-balance guarantee
       weights: [11.5, 11.5, 11.2, 11.2, 11.2, 11.2, 11.2, 10.5, 10.5],
-      desc: '120초 · 공정 보드(9≤1 보장) · 표준 사과게임',
+      desc(sec) {
+        return `${sec}초 · 공정 보드(9≤1 보장) · 표준 밸런스`;
+      },
     },
     hard: {
       id: 'hard',
       label: '하드',
       shortLabel: '하드',
-      duration: 90,
       hideSum: true,
       penaltySec: 2,
-      minAdjacentPairs: 10,
-      // Higher 6~9 density + hidden sum badge + -2s wrong-drag penalty
       weights: [11, 10, 8.5, 8.5, 9, 13.5, 14.5, 13, 12],
-      desc: '90초 · <strong>합계 숨김(암산)</strong> · 오답 드래그 <strong>-2초</strong>',
+      desc(sec) {
+        return `${sec}초 · <strong>합계 숨김(암산)</strong> · 오답 드래그 <strong>-2초</strong>`;
+      },
     },
   };
+
+  function normalizeScale(raw) {
+    const key = String(raw || '').toLowerCase().trim();
+    if (key === 'mini' || key === 's' || key === '6x10') return 'mini';
+    if (key === 'compact' || key === 'm' || key === '8x13') return 'compact';
+    return 'classic';
+  }
+
+  function getScaleConfig(raw) {
+    return BOARD_SCALES[normalizeScale(raw)];
+  }
 
   function normalizeDifficulty(raw) {
     const key = String(raw || '').toLowerCase().trim();
@@ -56,6 +98,12 @@
 
   function getDifficultyConfig(raw) {
     return DIFFICULTIES[normalizeDifficulty(raw)];
+  }
+
+  function getDurationFor(scaleInput, diffInput) {
+    const sc = getScaleConfig(scaleInput);
+    const df = normalizeDifficulty(diffInput);
+    return sc.durations[df] || sc.durations.normal;
   }
 
   function sanitizeSeed(raw) {
@@ -138,7 +186,7 @@
 
   function countFrequencies(board) {
     const cnt = new Int32Array(10);
-    for (let i = 0; i < TOTAL_CELLS; i++) {
+    for (let i = 0; i < board.length; i++) {
       const v = board[i];
       if (v >= 1 && v <= 9) cnt[v] += 1;
     }
@@ -153,14 +201,15 @@
   }
 
   // Guarantees mathematical solvability prerequisites:
-  // 1) count(9) <= count(1)  (every 9 can only pair with a 1)
+  // 1) count(9) <= count(1)
   // 2) count(8) <= count(2) + floor((count(1) - count(9)) / 2)
   function enforceFairBalance(board, rng, diffId, lockedIndices = null) {
     const cnt = countFrequencies(board);
+    const totalCells = board.length;
 
     const pickCellWithVal = (targetVal) => {
       const idxs = [];
-      for (let i = 0; i < TOTAL_CELLS; i++) {
+      for (let i = 0; i < totalCells; i++) {
         if (board[i] === targetVal && (!lockedIndices || !lockedIndices.has(i))) {
           idxs.push(i);
         }
@@ -169,7 +218,6 @@
       return idxs[Math.floor(rng() * idxs.length)];
     };
 
-    // Step 1: Fix count(9) <= count(1)
     let guard = 0;
     while (cnt[9] > cnt[1] && guard < 100) {
       guard += 1;
@@ -184,7 +232,6 @@
       cnt[replacement] += 1;
     }
 
-    // Step 2: Fix count(8) <= count(2) + floor((count(1) - count(9)) / 2)
     guard = 0;
     while (cnt[8] > cnt[2] + Math.floor((cnt[1] - cnt[9]) / 2) && guard < 100) {
       guard += 1;
@@ -201,17 +248,17 @@
     }
   }
 
-  function countAdjacentTenPairs(board) {
+  function countAdjacentTenPairs(board, rows, cols) {
     let pairs = 0;
-    for (let r = 0; r < CANONICAL_ROWS; r++) {
-      const rowOffset = r * CANONICAL_COLS;
-      for (let c = 0; c < CANONICAL_COLS; c++) {
+    for (let r = 0; r < rows; r++) {
+      const rowOffset = r * cols;
+      for (let c = 0; c < cols; c++) {
         const val = board[rowOffset + c];
         if (val === 0) continue;
-        if (c + 1 < CANONICAL_COLS && val + board[rowOffset + c + 1] === TARGET_SUM) {
+        if (c + 1 < cols && val + board[rowOffset + c + 1] === TARGET_SUM) {
           pairs += 1;
         }
-        if (r + 1 < CANONICAL_ROWS && val + board[rowOffset + CANONICAL_COLS + c] === TARGET_SUM) {
+        if (r + 1 < rows && val + board[rowOffset + cols + c] === TARGET_SUM) {
           pairs += 1;
         }
       }
@@ -219,10 +266,10 @@
     return pairs;
   }
 
-  // Adjusts one unlocked cell so total sum % 10 === 0 WITHOUT violating fairness constraints
   function fixSumModTenFair(board, rng, lockedIndices = null) {
+    const totalCells = board.length;
     let total = 0;
-    for (let i = 0; i < TOTAL_CELLS; i++) total += board[i];
+    for (let i = 0; i < totalCells; i++) total += board[i];
     const rem = total % 10;
     if (rem === 0) return;
 
@@ -230,7 +277,7 @@
     const fairCandidates = [];
     const fallbackCandidates = [];
 
-    for (let i = 0; i < TOTAL_CELLS; i++) {
+    for (let i = 0; i < totalCells; i++) {
       if (lockedIndices && lockedIndices.has(i)) continue;
       const oldV = board[i];
       if (oldV === rem) continue;
@@ -257,40 +304,54 @@
     }
   }
 
-  function createCanonicalBoard(seedInput, difficultyInput = 'normal') {
+  function createCanonicalBoard(seedInput, difficultyInput = 'normal', scaleInput = 'classic') {
+    const scale = getScaleConfig(scaleInput);
     const diff = getDifficultyConfig(difficultyInput);
     const seed = sanitizeSeed(seedInput) || generateSeed();
-    const rngKey = diff.id === 'normal' ? seed : `${diff.id}:${seed}`;
+
+    // Backward-compatible RNG key for classic boards; includes scale for mini/compact
+    const rngKey = scale.id === 'classic'
+      ? (diff.id === 'normal' ? seed : `${diff.id}:${seed}`)
+      : `${scale.id}:${diff.id}:${seed}`;
+
     const rng = createRng(rngKey);
-    const board = new Uint8Array(TOTAL_CELLS);
+    const rows = scale.rows;
+    const cols = scale.cols;
+    const totalCells = scale.totalCells;
+    const minAdj = scale.minAdjacentPairs[diff.id] || scale.minAdjacentPairs.normal;
+    const board = new Uint8Array(totalCells);
 
     for (let attempt = 0; attempt < 48; attempt++) {
-      for (let i = 0; i < TOTAL_CELLS; i++) {
+      for (let i = 0; i < totalCells; i++) {
         board[i] = pickWeightedDigit(rng, diff.weights);
       }
       enforceFairBalance(board, rng, diff.id);
       fixSumModTenFair(board, rng);
 
-      if (countAdjacentTenPairs(board) >= diff.minAdjacentPairs && isFairCounts(countFrequencies(board))) {
+      if (countAdjacentTenPairs(board, rows, cols) >= minAdj && isFairCounts(countFrequencies(board))) {
         return {
           seed,
           difficulty: diff.id,
+          scale: scale.id,
+          rows,
+          cols,
+          totalCells,
           board,
-          adjacentPairs: countAdjacentTenPairs(board),
+          adjacentPairs: countAdjacentTenPairs(board, rows, cols),
         };
       }
     }
 
-    // Deterministic guaranteed fallback: plant balanced adjacent pairs summing to 10
+    // Deterministic guaranteed fallback: plant balanced adjacent pairs on distinct rows
     const locked = new Set();
     const pairDigits = diff.id === 'easy'
       ? [5, 4, 3, 2, 6, 7]
       : (diff.id === 'hard' ? [9, 8, 7, 6, 5, 4] : [7, 6, 5, 4, 8, 9]);
 
-    for (let p = 0; p < diff.minAdjacentPairs; p++) {
-      const r = p % CANONICAL_ROWS;
-      const c = (p * 2) % (CANONICAL_COLS - 1);
-      const i1 = r * CANONICAL_COLS + c;
+    for (let p = 0; p < minAdj; p++) {
+      const r = p % rows;
+      const c = (p * 2) % (cols - 1);
+      const i1 = r * cols + c;
       const i2 = i1 + 1;
       const a = pairDigits[p % pairDigits.length];
       board[i1] = a;
@@ -304,28 +365,32 @@
     return {
       seed,
       difficulty: diff.id,
+      scale: scale.id,
+      rows,
+      cols,
+      totalCells,
       board,
-      adjacentPairs: countAdjacentTenPairs(board),
+      adjacentPairs: countAdjacentTenPairs(board, rows, cols),
     };
   }
 
-  // 2D Prefix Sum Analyzer on Canonical 17x10 Grid
-  function createAnalyzer(board) {
-    const stride = CANONICAL_COLS + 1;
-    const size = (CANONICAL_ROWS + 1) * stride;
+  // Generalized 2D Prefix Sum Analyzer for any (rows x cols) board
+  function createAnalyzer(board, rows = 17, cols = 10) {
+    const stride = cols + 1;
+    const size = (rows + 1) * stride;
     const ps = new Int32Array(size);
     const pc = new Int32Array(size);
 
     function rebuild() {
       ps.fill(0);
       pc.fill(0);
-      for (let r = 0; r < CANONICAL_ROWS; r++) {
-        const bRow = r * CANONICAL_COLS;
+      for (let r = 0; r < rows; r++) {
+        const bRow = r * cols;
         const pRow = (r + 1) * stride;
         const prevRow = r * stride;
         let rowSum = 0;
         let rowCount = 0;
-        for (let c = 0; c < CANONICAL_COLS; c++) {
+        for (let c = 0; c < cols; c++) {
           const val = board[bRow + c];
           rowSum += val;
           if (val > 0) rowCount += 1;
@@ -353,17 +418,16 @@
       );
     }
 
-    // Fast O(R^2 * C^2) scan (< 0.4ms) for deadlock & Zen hint
     function scanValidMoves(excludeKey = '') {
       let count = 0;
       let best = null;
       let bestScore = Infinity;
       let fallback = null;
 
-      for (let r1 = 0; r1 < CANONICAL_ROWS; r1++) {
-        for (let r2 = r1; r2 < CANONICAL_ROWS; r2++) {
-          for (let c1 = 0; c1 < CANONICAL_COLS; c1++) {
-            for (let c2 = c1; c2 < CANONICAL_COLS; c2++) {
+      for (let r1 = 0; r1 < rows; r1++) {
+        for (let r2 = r1; r2 < rows; r2++) {
+          for (let c1 = 0; c1 < cols; c1++) {
+            for (let c2 = c1; c2 < cols; c2++) {
               const s = rectSum(r1, c1, r2, c2);
               if (s > TARGET_SUM) break;
               if (s !== TARGET_SUM) continue;
@@ -396,14 +460,13 @@
       return { count, sample: best || fallback };
     }
 
-    // Collects top missed moves for Game Over review, sorted by most apples cleared DESC, then compact area ASC
     function getTopMissedMoves(limit = 8) {
       const moves = [];
 
-      for (let r1 = 0; r1 < CANONICAL_ROWS; r1++) {
-        for (let r2 = r1; r2 < CANONICAL_ROWS; r2++) {
-          for (let c1 = 0; c1 < CANONICAL_COLS; c1++) {
-            for (let c2 = c1; c2 < CANONICAL_COLS; c2++) {
+      for (let r1 = 0; r1 < rows; r1++) {
+        for (let r2 = r1; r2 < rows; r2++) {
+          for (let c1 = 0; c1 < cols; c1++) {
+            for (let c2 = c1; c2 < cols; c2++) {
               const s = rectSum(r1, c1, r2, c2);
               if (s > TARGET_SUM) break;
               if (s !== TARGET_SUM) continue;
@@ -443,7 +506,7 @@
         const values = [];
         const indices = [];
         for (let r = m.r1; r <= m.r2; r++) {
-          const rowOff = r * CANONICAL_COLS;
+          const rowOff = r * cols;
           for (let c = m.c1; c <= m.c2; c++) {
             const idx = rowOff + c;
             const v = board[idx];
@@ -490,13 +553,14 @@
   }
 
   window.AppleEngine = {
-    CANONICAL_ROWS,
-    CANONICAL_COLS,
-    TOTAL_CELLS,
     TARGET_SUM,
+    BOARD_SCALES,
     DIFFICULTIES,
+    normalizeScale,
+    getScaleConfig,
     normalizeDifficulty,
     getDifficultyConfig,
+    getDurationFor,
     sanitizeSeed,
     generateSeed,
     getKstDateString,

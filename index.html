@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#faf6ef">
+  <meta name="theme-color" content="#faf7f2">
   <title>APPLE TEN</title>
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="stylesheet" href="./styles.css">
@@ -16,14 +16,14 @@
           <span class="metric-label">SCORE</span>
           <div class="metric-value-wrap">
             <strong id="hud-score" class="metric-value">0</strong>
-            <span class="metric-sub">/170</span>
+            <span id="hud-total" class="metric-sub">/170</span>
           </div>
         </div>
 
         <div class="hud-center">
           <strong id="hud-time" class="time-value">120.0</strong>
           <div class="meta-pills">
-            <span id="hud-mode" class="meta-pill is-mode">클래식 · 노멀</span>
+            <span id="hud-mode" class="meta-pill is-mode">클래식 · 10×17 · 노멀</span>
             <span id="hud-moves" class="meta-pill">조합 0</span>
             <span id="hud-combo" class="meta-pill is-combo" hidden>x2</span>
             <span id="hud-target" class="meta-pill is-target" hidden>목표 0</span>
@@ -80,9 +80,9 @@
   <!-- Start Overlay -->
   <div id="start-overlay" class="overlay">
     <div class="card">
-      <div class="eyebrow">MAKE 10 // FAIR BOARD &amp; DIFFICULTY</div>
+      <div class="eyebrow">MAKE 10 // MULTI-SCALE &amp; SOFT-TOUCH</div>
       <h1 class="title">APPLE <span>TEN</span></h1>
-      <p id="mode-subtitle" class="subtitle">120초 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.</p>
+      <p id="mode-subtitle" class="subtitle">제한 시간 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.</p>
 
       <!-- Challenge Link Banner -->
       <div id="challenge-banner" class="challenge-banner" hidden>
@@ -100,31 +100,47 @@
         <button type="button" class="mode-tab" role="tab" data-mode="zen">젠 연습</button>
       </div>
 
-      <!-- 3 Difficulty Presets -->
-      <div id="diff-picker" class="diff-picker" role="group" aria-label="난이도 선택">
-        <button type="button" class="diff-chip" data-diff="easy">
-          <span>이지</span>
-          <small>150초</small>
+      <!-- 3 Board Scale Presets -->
+      <div id="scale-picker" class="picker-row" role="group" aria-label="보드 크기 선택">
+        <button type="button" class="option-chip" data-scale="mini">
+          <span>미니</span>
+          <small>6×10 · 60</small>
         </button>
-        <button type="button" class="diff-chip is-active" data-diff="normal">
-          <span>노멀</span>
-          <small>120초</small>
+        <button type="button" class="option-chip" data-scale="compact">
+          <span>컴팩트</span>
+          <small>8×13 · 104</small>
         </button>
-        <button type="button" class="diff-chip is-hard" data-diff="hard">
-          <span>하드</span>
-          <small>90초·암산</small>
+        <button type="button" class="option-chip is-active" data-scale="classic">
+          <span>클래식</span>
+          <small>10×17 · 170</small>
         </button>
       </div>
-      <div id="diff-note" class="diff-note">공정 보드(9≤1 보장) · 표준 사과게임</div>
+
+      <!-- 3 Difficulty Presets -->
+      <div id="diff-picker" class="picker-row" role="group" aria-label="난이도 선택">
+        <button type="button" class="option-chip" data-diff="easy">
+          <span>이지</span>
+          <small id="diff-time-easy">150초</small>
+        </button>
+        <button type="button" class="option-chip is-active" data-diff="normal">
+          <span>노멀</span>
+          <small id="diff-time-normal">120초</small>
+        </button>
+        <button type="button" class="option-chip is-hard" data-diff="hard">
+          <span>하드</span>
+          <small id="diff-time-hard">90초·암산</small>
+        </button>
+      </div>
+      <div id="diff-note" class="diff-note">120초 · 공정 보드(9≤1 보장) · 표준 밸런스</div>
 
       <div class="stat-strip">
         <div class="stat-box">
-          <span id="best-label" class="stat-label">NORMAL BEST</span>
+          <span id="best-label" class="stat-label">노멀 BEST</span>
           <strong id="best-score">0</strong>
         </div>
         <div class="stat-box">
           <span id="second-stat-label" class="stat-label">BOARD</span>
-          <strong id="layout-label">10 × 17</strong>
+          <strong id="layout-label">10 × 17 (세로)</strong>
         </div>
       </div>
 
@@ -139,11 +155,6 @@
       <div class="quick-row">
         <button id="open-stats-btn" class="pill-btn" type="button">전적 · 통계</button>
         <button id="title-mute-btn" class="pill-btn" type="button">사운드: ON</button>
-      </div>
-
-      <div class="tips">
-        <span>모든 보드는 9≤1 · 8 균형 · 합 10의 배수로 억지 데드락을 방지합니다</span>
-        <span>종료 후 놓친 최대 조합을 보드 위에서 바로 복기할 수 있어요</span>
       </div>
     </div>
   </div>
@@ -161,7 +172,7 @@
           <span id="new-best-pill" class="badge-pill is-gold" hidden>NEW BEST</span>
           <span id="challenge-result-pill" class="badge-pill is-win" hidden></span>
         </div>
-        <div id="final-seed" class="final-seed">클래식 · 노멀 · SEED #------</div>
+        <div id="final-seed" class="final-seed">클래식 · 10×17 · 노멀 · SEED #------</div>
       </div>
 
       <div class="stat-strip three">
@@ -207,16 +218,16 @@
 
       <div class="stat-strip three compact-mb">
         <div class="stat-box">
-          <span class="stat-label">클래식 이지</span>
-          <strong id="stat-best-easy">0</strong>
+          <span class="stat-label">미니 6×10</span>
+          <strong id="stat-best-mini">0</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-label">클래식 노멀</span>
-          <strong id="stat-best-normal">0</strong>
+          <span class="stat-label">컴팩트 8×13</span>
+          <strong id="stat-best-compact">0</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-label">클래식 하드</span>
-          <strong id="stat-best-hard">0</strong>
+          <span class="stat-label">클래식 10×17</span>
+          <strong id="stat-best-classic">0</strong>
         </div>
       </div>
 
