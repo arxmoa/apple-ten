@@ -195,6 +195,19 @@ html, body {
   color: #ef4444;
 }
 
+.time-value.is-fever {
+  color: #d97706;
+}
+
+:root[data-theme="slate"] .time-value.is-fever {
+  color: #fde047;
+}
+
+.time-value.is-bonus-flash {
+  color: #10b981;
+  transform: scale(1.14);
+}
+
 .time-value.is-penalty-flash {
   transform: scale(1.16);
 }
@@ -318,8 +331,144 @@ html, body {
   transition: width 0.08s linear;
 }
 
+.time-fill.is-fever {
+  background: linear-gradient(90deg, #f59e0b, #fde047, #10b981);
+}
+
 .time-fill.is-urgent {
   background: linear-gradient(90deg, #ef4444, #dc2626);
+}
+
+/* Rush Arcade Utility Bar */
+.rush-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--board-border);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.rush-bar[hidden] {
+  display: none;
+}
+
+.rush-bar.is-fever {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.12);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.24);
+}
+
+.rush-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rush-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rush-fever-pill {
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:root[data-theme="slate"] .rush-fever-pill {
+  color: #fde047;
+}
+
+.rush-bar.is-fever .rush-fever-pill {
+  background: linear-gradient(120deg, #f59e0b, #ea580c);
+  color: #ffffff;
+}
+
+.rush-cleared {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rush-fever-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track-bg);
+  overflow: hidden;
+}
+
+.rush-fever-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #ea580c);
+  transition: width 0.15s ease;
+}
+
+.rush-bar.is-fever .rush-fever-fill {
+  background: linear-gradient(90deg, #fde047, #f59e0b, #10b981);
+}
+
+.rush-btn {
+  flex: 0 0 auto;
+  appearance: none;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 6px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  touch-action: manipulation;
+  white-space: nowrap;
+  transition: transform 0.1s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+}
+
+:root[data-theme="slate"] .rush-btn {
+  color: #fde047;
+}
+
+.rush-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.rush-btn.is-urgent {
+  background: linear-gradient(120deg, #f59e0b, #ea580c);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45);
+  animation: shufflePulse 0.9s ease-in-out infinite;
+}
+
+.rush-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+  border-color: var(--board-border);
+  background: var(--bg);
+  color: var(--muted);
+  animation: none;
+  box-shadow: none;
+}
+
+@keyframes shufflePulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
 }
 
 /* Real-Time Versus Strip + Rival Mini-Board PIP */
@@ -557,7 +706,12 @@ html, body {
   padding: 6px;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
   touch-action: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.board-frame.is-fever {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.34), 0 8px 28px rgba(245, 158, 11, 0.22);
 }
 
 .board-frame.is-penalty {
@@ -720,6 +874,32 @@ html, body {
   font-size: calc(var(--cell-font, 15px) * 1.1);
 }
 
+/* Golden Apple (Rush Mode: +4s time bonus & +2 bonus pts) */
+.cell.is-golden .apple-body {
+  background: linear-gradient(150deg, #fde047 0%, #f59e0b 58%, #d97706 100%);
+  box-shadow: 0 0 0 1.5px rgba(254, 240, 138, 0.85), 0 2px 8px rgba(245, 158, 11, 0.45);
+}
+
+.cell.is-golden .apple-body::before {
+  background: #fef08a;
+}
+
+.cell.is-golden .apple-num {
+  color: #451a03;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+:root[data-theme="focus"] .cell.is-golden .apple-body {
+  background: #fef3c7;
+  border: 2px solid #f59e0b;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+}
+
+:root[data-theme="focus"] .cell.is-golden .apple-num {
+  color: #92400e;
+  text-shadow: none;
+}
+
 /* Drag Selection States */
 .cell.is-selected .apple-body {
   box-shadow: 0 0 0 2.5px var(--sel-border), 0 3px 8px rgba(59, 130, 246, 0.24);
@@ -735,6 +915,11 @@ html, body {
   background: linear-gradient(155deg, #34d399 0%, #059669 100%);
   box-shadow: 0 0 0 2.5px var(--match-gold), 0 4px 12px rgba(16, 185, 129, 0.38);
   transform: scale(1.1);
+}
+
+.cell.is-match .apple-num {
+  color: #ffffff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
 }
 
 :root[data-theme="focus"] .cell.is-match .apple-body {
@@ -1056,11 +1241,11 @@ html, body {
   text-decoration: none;
 }
 
-/* 4 Mode Tabs */
+/* 5 Mode Tabs */
 .mode-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
   padding: 4px;
   border-radius: 12px;
   background: var(--bg);
@@ -1074,11 +1259,12 @@ html, body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   padding: 7px 2px;
   border-radius: 9px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -1086,6 +1272,14 @@ html, body {
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.mode-tab.is-rush-tab.is-active {
+  color: #d97706;
+}
+
+:root[data-theme="slate"] .mode-tab.is-rush-tab.is-active {
+  color: #fde047;
 }
 
 /* Shared Picker Rows */
@@ -1413,6 +1607,11 @@ html, body {
   box-shadow: 0 8px 18px rgba(17, 24, 39, 0.22);
 }
 
+.cta-btn.is-rush {
+  background: linear-gradient(120deg, #f59e0b, #ea580c);
+  box-shadow: 0 8px 20px rgba(234, 88, 12, 0.3);
+}
+
 .cta-btn:active {
   transform: scale(0.97);
 }
@@ -1600,6 +1799,15 @@ html, body {
   border-radius: 999px;
   background: var(--pill-bg);
   color: var(--pill-text);
+}
+
+.history-mode.is-rush {
+  background: rgba(245, 158, 11, 0.22);
+  color: #b45309;
+}
+
+:root[data-theme="slate"] .history-mode.is-rush {
+  color: #fde047;
 }
 
 .history-mode.is-daily {

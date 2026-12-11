@@ -41,6 +41,20 @@
         <div id="time-fill" class="time-fill"></div>
       </div>
 
+      <!-- Rush Arcade Bar (Fever Gauge + Golden Info + 1-Time Remaining Shuffle) -->
+      <div id="rush-bar" class="rush-bar" hidden aria-label="러쉬 모드 현황">
+        <div class="rush-main">
+          <div class="rush-top">
+            <span id="rush-fever-pill" class="rush-fever-pill">피버 0/5</span>
+            <span id="rush-cleared" class="rush-cleared">사과 0/170 · 황금 4</span>
+          </div>
+          <div class="rush-fever-track" aria-hidden="true">
+            <div id="rush-fever-fill" class="rush-fever-fill" style="width: 0%"></div>
+          </div>
+        </div>
+        <button id="shuffle-btn" class="rush-btn" type="button" aria-label="남은 사과 셔플">셔플 1</button>
+      </div>
+
       <!-- Real-Time Versus Tug-of-War & Rival Mini-Board PIP -->
       <div id="versus-bar" class="versus-bar" hidden aria-label="실시간 라이벌 대결 현황">
         <div class="versus-main">
@@ -101,7 +115,7 @@
   <!-- Start Overlay -->
   <div id="start-overlay" class="overlay">
     <div class="card">
-      <div class="eyebrow">MAKE 10 // REAL-TIME RIVAL &amp; GHOST</div>
+      <div class="eyebrow">MAKE 10 // RUSH · RIVAL · MULTI-SCALE</div>
       <h1 class="title">APPLE <span>TEN</span></h1>
       <p id="mode-subtitle" class="subtitle">제한 시간 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.</p>
 
@@ -114,9 +128,10 @@
         <div id="challenge-text" class="challenge-text"></div>
       </div>
 
-      <!-- 4 Game Mode Tabs -->
+      <!-- 5 Game Mode Tabs -->
       <div class="mode-tabs" role="tablist" aria-label="게임 모드 선택">
         <button type="button" class="mode-tab is-active" role="tab" data-mode="classic">클래식</button>
+        <button type="button" class="mode-tab is-rush-tab" role="tab" data-mode="rush">러쉬</button>
         <button type="button" class="mode-tab" role="tab" data-mode="versus">대결</button>
         <button type="button" class="mode-tab" role="tab" data-mode="daily">데일리</button>
         <button type="button" class="mode-tab" role="tab" data-mode="zen">젠</button>
@@ -290,6 +305,10 @@
 
       <div class="stat-strip three compact-mb">
         <div class="stat-box">
+          <span class="stat-label">러쉬 최고</span>
+          <strong id="stat-best-rush">0</strong>
+        </div>
+        <div class="stat-box">
           <span class="stat-label">대결 전적</span>
           <strong id="stat-versus-record">0승 0패</strong>
         </div>
@@ -297,14 +316,10 @@
           <span class="stat-label">오늘 데일리</span>
           <strong id="stat-best-daily">0</strong>
         </div>
-        <div class="stat-box">
-          <span class="stat-label">총 플레이</span>
-          <strong id="stat-total-games">0판</strong>
-        </div>
       </div>
 
       <div class="history-head">
-        <span class="stat-label">최근 20판 기록 (누적 <span id="stat-total-apples">0</span>개 제거)</span>
+        <span class="stat-label">최근 20판 (<span id="stat-total-games">0</span>판 · 누적 <span id="stat-total-apples">0</span>개)</span>
         <button id="clear-history-btn" class="link-btn danger-link" type="button">기록 비우기</button>
       </div>
 
