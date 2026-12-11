@@ -4,6 +4,7 @@
   const Engine = window.AppleEngine;
   const GHOST_VERSION = 1;
   const WAIT_MARKER = 255;
+  const AIM_LEAD_SEC = 0.35;
 
   const AI_TIERS = {
     rookie: {
@@ -12,8 +13,10 @@
       shortLabel: '입문',
       baseMin: 2.25,
       baseMax: 3.65,
-      complexityScale: 0.16,
+      complexityScale: 0.17,
+      gapScale: 0.24,
       multiPref: 0.18,
+      highDigitPref: 0.08,
       topPool: 10,
       firstDelay: 1.9,
       desc: '여유로운 속도 · 주로 인접 2개 조합 위주',
@@ -22,25 +25,29 @@
       id: 'pro',
       label: '중수 AI',
       shortLabel: '중수',
-      baseMin: 1.35,
-      baseMax: 2.25,
-      complexityScale: 0.12,
+      baseMin: 1.38,
+      baseMax: 2.28,
+      complexityScale: 0.13,
+      gapScale: 0.18,
       multiPref: 0.52,
+      highDigitPref: 0.42,
       topPool: 6,
-      firstDelay: 1.3,
+      firstDelay: 1.35,
       desc: '탄탄한 템포 · 빈칸 너머 3개 조합 탐색',
     },
     master: {
       id: 'master',
       label: '고수 AI',
       shortLabel: '고수',
-      baseMin: 0.78,
-      baseMax: 1.42,
-      complexityScale: 0.08,
-      multiPref: 0.86,
+      baseMin: 0.82,
+      baseMax: 1.46,
+      complexityScale: 0.09,
+      gapScale: 0.13,
+      multiPref: 0.82,
+      highDigitPref: 0.96,
       topPool: 3,
-      firstDelay: 0.85,
-      desc: '빠른 연쇄 템포 · 3~5개 다중 묶음 우선 공략',
+      firstDelay: 0.9,
+      desc: '8·9 우선 정리 · 다중 연쇄 상급 템포',
     },
   };
 
@@ -55,6 +62,18 @@
   function getAiTierConfig(raw) {
     const id = normalizeTier(raw);
     return AI_TIERS[id] || AI_TIERS.pro;
+  }
+
+  function getDifficultySpeedMultiplier(diffId) {
+    if (diffId === 'hard') return 1.28;
+    if (diffId === 'easy') return 1.18;
+    return 1.0;
+  }
+
+  function getScaleSpeedMultiplier(totalCells) {
+    if (totalCells <= 60) return 1.06;
+    if (totalCells <= 104) return 1.02;
+    return 1.0;
   }
 
   function bytesToBase64Url(bytes) {
@@ -174,10 +193,13 @@
     const rows = config.rows;
     const cols = config.cols;
     const totalCells = rows * cols;
+    const difficulty = Engine.normalizeDifficulty(config.difficulty);
     const board = new Uint8Array(config.initialBoard);
     const analyzer = Engine.createAnalyzer(board, rows, cols);
     const tierCfg = type === 'ai' ? getAiTierConfig(config.tier) : null;
-    const rng = Engine.createRng(`rival:${type}:${config.tier || 'ghost'}:${config.seed || 'S'}`);
+    const diffMult = getDifficultySpeedMultiplier(difficulty);
+    const scaleMult = getScaleSpeedMultiplier(totalCells);
+    const rng = Engine.createRng(`rival:${type}:${config.tier || 'ghost'}:${difficulty}:${config.seed || 'S'}`);
 
     const ghostMoves = type === 'ghost' && Array.isArray(config.ghostMoves)
       ? config.ghostMoves
@@ -187,6 +209,7 @@
     const session = {
       type,
       tier: config.tier || 'pro',
+      difficulty,
       label: config.label || (tierCfg ? tierCfg.label : '고스트'),
       rows,
       cols,
@@ -199,7 +222,11 @@
       lastClearSec: -10,
       status: 'playing', // 'playing' | 'deadlock' | 'perfect' | 'finished'
       flashes: [],
-      nextActionSec: tierCfg ? tierCfg.firstDelay * (0.85 + rng() * 0.35) : 0,
+      aimPreview: null, // { r1, c1, r2, c2, progress: 0..1 }
+      pendingAiMove: null,
+      nextActionSec: tierCfg
+        ? tierCfg.firstDelay * diffMult * scaleMult * (0.86 + rng() * 0.3)
+        : 0,
     };
 
     function applyMove(r1, c1, r2, c2, timeSec, recordFlash = true) {
@@ -276,7 +303,31 @@
               ) {
                 const apples = analyzer.rectCount(r1, c1, r2, c2);
                 const area = (r2 - r1 + 1) * (c2 - c1 + 1);
-                moves.push({ r1, c1, r2, c2, apples, area });
+                let hasNine = 0;
+                let hasEight = 0;
+                let smallOnly = 1;
+
+                for (let r = r1; r <= r2; r++) {
+                  const off = r * cols;
+                  for (let c = c1; c <= c2; c++) {
+                    const v = board[off + c];
+                    if (v === 9) hasNine += 1;
+                    else if (v === 8) hasEight += 1;
+                    if (v >= 6) smallOnly = 0;
+                  }
+                }
+
+                moves.push({
+                  r1,
+                  c1,
+                  r2,
+                  c2,
+                  apples,
+                  area,
+                  hasNine,
+                  hasEight,
+                  smallOnly,
+                });
               }
             }
           }
@@ -285,28 +336,64 @@
       return moves;
     }
 
+    // Master AI prioritizes clearing 9s & 8s early to avoid starving 1s & 2s
     function pickAiMove(moves) {
       const pref = tierCfg.multiPref;
-      // Score each move: lower = preferred
+      const hiPref = tierCfg.highDigitPref;
+      const aliveRatio = (totalCells - session.score) / totalCells;
+
       for (let i = 0; i < moves.length; i++) {
         const m = moves[i];
-        const gapPenalty = (m.area - m.apples) * (1.4 - pref * 0.85);
-        const multiReward = (m.apples - 2) * (pref * 6.5 - 1.1);
-        const jitter = rng() * (2.6 - pref * 1.4);
-        m._rank = m.area * 0.45 + gapPenalty - multiReward + jitter;
+        const gapCells = m.area - m.apples;
+        const gapPenalty = gapCells * (1.45 - pref * 0.8);
+        const multiReward = (m.apples - 2) * (pref * 5.2 - 1.0);
+        // Stronger 8/9 cleanup priority in early & mid game so high digits don't get stranded
+        const highReward = (m.hasNine * 4.6 + m.hasEight * 2.6) * hiPref * (0.75 + aliveRatio * 0.5);
+        // Slight caution for Master against burning pure small-digit clusters while board is still full
+        const smallHoardPenalty = (m.smallOnly && m.apples >= 4 && aliveRatio > 0.55)
+          ? (hiPref * 1.4)
+          : 0;
+        const jitter = rng() * (2.5 - pref * 1.35);
+
+        m._rank = m.area * 0.42 + gapPenalty - multiReward - highReward + smallHoardPenalty + jitter;
       }
+
       moves.sort((a, b) => a._rank - b._rank);
       const poolSize = Math.min(moves.length, tierCfg.topPool);
       return moves[Math.floor(rng() * poolSize)];
     }
 
+    // Human-like pacing curve: difficulty-calibrated + nonlinear late-game cross-gap scan delay
     function scheduleNextAi(move, remainingMovesCount, nowSec) {
-      const span = tierCfg.baseMin + rng() * (tierCfg.baseMax - tierCfg.baseMin);
-      const areaDelay = move ? Math.min(1.1, Math.max(0, move.area - 2) * tierCfg.complexityScale) : 0;
-      const scarceDelay = remainingMovesCount <= 6 ? 0.55 : (remainingMovesCount <= 12 ? 0.22 : 0);
-      // Scale slight tempo adjustment for smaller boards
-      const scaleFactor = totalCells <= 60 ? 0.92 : (totalCells <= 104 ? 0.96 : 1.0);
-      session.nextActionSec = nowSec + (span + areaDelay + scarceDelay) * scaleFactor;
+      const baseSpan = tierCfg.baseMin + rng() * (tierCfg.baseMax - tierCfg.baseMin);
+      const aliveRatio = Math.max(0, (totalCells - session.score) / totalCells);
+      const lateProgress = aliveRatio < 0.45 ? (0.45 - aliveRatio) / 0.45 : 0;
+
+      const areaDelay = move
+        ? Math.min(1.15, Math.max(0, move.area - 2) * tierCfg.complexityScale)
+        : 0;
+
+      // Cross-gap scanning grows significantly slower in sparse endgames
+      const gapCells = move ? Math.max(0, move.area - move.apples) : 0;
+      const gapDelay = Math.min(
+        2.6,
+        gapCells * tierCfg.gapScale * (0.55 + lateProgress * 1.95)
+      );
+
+      // Late-game scarcity fatigue when few valid rectangles remain
+      let scarceDelay = 0;
+      if (remainingMovesCount <= 3) scarceDelay = 1.25 + rng() * 0.55;
+      else if (remainingMovesCount <= 6) scarceDelay = 0.65 + rng() * 0.35;
+      else if (remainingMovesCount <= 12) scarceDelay = 0.22 + lateProgress * 0.35;
+
+      // Subtle occasional mental-math hesitation in Hard mode
+      const hardHesitation = difficulty === 'hard' && rng() < 0.2
+        ? (0.35 + rng() * 0.45)
+        : 0;
+
+      const rawInterval = (baseSpan + areaDelay + gapDelay + scarceDelay + hardHesitation) * diffMult * scaleMult;
+      const safeInterval = Math.max(AIM_LEAD_SEC + 0.18, rawInterval);
+      session.nextActionSec = nowSec + safeInterval;
     }
 
     function step(elapsedSec, dt) {
@@ -315,7 +402,10 @@
         if (session.flashes[i].life <= 0) session.flashes.splice(i, 1);
       }
 
-      if (session.status !== 'playing') return null;
+      if (session.status !== 'playing') {
+        session.aimPreview = null;
+        return null;
+      }
 
       if (type === 'ghost') {
         let lastEvt = null;
@@ -325,32 +415,77 @@
           if (evt) lastEvt = evt;
           if (session.status !== 'playing') break;
         }
+
         if (ghostCursor >= ghostMoves.length && session.status === 'playing') {
           session.status = session.score >= totalCells ? 'perfect' : 'finished';
+          session.aimPreview = null;
+        } else if (session.status === 'playing' && ghostCursor < ghostMoves.length) {
+          const upcoming = ghostMoves[ghostCursor];
+          const timeToHit = upcoming.timeSec - elapsedSec;
+          if (timeToHit > 0 && timeToHit <= AIM_LEAD_SEC) {
+            session.aimPreview = {
+              r1: upcoming.r1,
+              c1: upcoming.c1,
+              r2: upcoming.r2,
+              c2: upcoming.c2,
+              progress: 1 - timeToHit / AIM_LEAD_SEC,
+            };
+          } else {
+            session.aimPreview = null;
+          }
         }
         return lastEvt;
       }
 
-      // AI Rival step
-      if (elapsedSec < session.nextActionSec) return null;
+      // AI Rival: pre-lock aim preview 0.35s before executing clear
+      const timeToFire = session.nextActionSec - elapsedSec;
 
-      const moves = collectAiMoves();
-      if (moves.length === 0) {
-        session.status = session.score >= totalCells ? 'perfect' : 'deadlock';
-        return { cleared: 0, combo: 0, score: session.score, status: session.status };
+      if (!session.pendingAiMove && timeToFire <= AIM_LEAD_SEC) {
+        const moves = collectAiMoves();
+        if (moves.length === 0) {
+          session.status = session.score >= totalCells ? 'perfect' : 'deadlock';
+          session.aimPreview = null;
+          return { cleared: 0, combo: 0, score: session.score, status: session.status };
+        }
+        const picked = pickAiMove(moves);
+        session.pendingAiMove = {
+          move: picked,
+          remainingMovesCount: Math.max(0, moves.length - 1),
+        };
       }
 
-      const picked = pickAiMove(moves);
-      const evt = applyMove(picked.r1, picked.c1, picked.r2, picked.c2, elapsedSec, true);
-      if (session.status === 'playing') {
-        const afterCount = Math.max(0, moves.length - 1);
-        scheduleNextAi(picked, afterCount, elapsedSec);
+      if (session.pendingAiMove) {
+        const m = session.pendingAiMove.move;
+        if (timeToFire > 0) {
+          session.aimPreview = {
+            r1: m.r1,
+            c1: m.c1,
+            r2: m.r2,
+            c2: m.c2,
+            progress: Math.max(0, Math.min(1, 1 - timeToFire / AIM_LEAD_SEC)),
+          };
+          return null;
+        }
+
+        // Fire the locked move
+        const remCount = session.pendingAiMove.remainingMovesCount;
+        session.pendingAiMove = null;
+        session.aimPreview = null;
+
+        const evt = applyMove(m.r1, m.c1, m.r2, m.c2, elapsedSec, true);
+        if (session.status === 'playing') {
+          scheduleNextAi(m, remCount, elapsedSec);
+        }
+        return evt;
       }
-      return evt;
+
+      session.aimPreview = null;
+      return null;
     }
 
-    // Fairly simulates the remainder of the match when the player finishes early (perfect/deadlock)
+    // Fairly simulates the remainder of the match when player finishes early
     function fastForwardTo(endSec) {
+      session.aimPreview = null;
       if (session.status !== 'playing') return;
 
       if (type === 'ghost') {
@@ -363,6 +498,19 @@
           session.status = session.score >= totalCells ? 'perfect' : 'finished';
         }
         return;
+      }
+
+      if (session.pendingAiMove && session.nextActionSec <= endSec) {
+        const m = session.pendingAiMove.move;
+        const remCount = session.pendingAiMove.remainingMovesCount;
+        const t = session.nextActionSec;
+        session.pendingAiMove = null;
+        applyMove(m.r1, m.c1, m.r2, m.c2, t, false);
+        if (session.status === 'playing') {
+          scheduleNextAi(m, remCount, t);
+        }
+      } else {
+        session.pendingAiMove = null;
       }
 
       let guard = 0;
@@ -382,6 +530,7 @@
       }
     }
 
+    // High-Res 3px+ Mini-Board PIP Renderer with 0.35s Aim Preview & Clear Flashes
     function renderPip(canvas, isTransposed, theme) {
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
@@ -390,10 +539,10 @@
       const vCols = isTransposed ? rows : cols;
       const vRows = isTransposed ? cols : rows;
 
-      // Fit cleanly inside compact PIP frame while keeping exact aspect ratio
-      const maxW = isTransposed ? 62 : 36;
-      const maxH = isTransposed ? 38 : 48;
-      const cellPx = Math.max(2, Math.floor(Math.min(maxW / vCols, maxH / vRows)));
+      // Ensures 10x17 portrait hits crisp 3px/cell (36x57 CSS, 72x114 @2x DPR)
+      const maxW = isTransposed ? 68 : 42;
+      const maxH = isTransposed ? 42 : 58;
+      const cellPx = Math.max(3, Math.floor(Math.min(maxW / vCols, maxH / vRows)));
       const pad = 3;
       const cssW = vCols * cellPx + pad * 2;
       const cssH = vRows * cellPx + pad * 2;
@@ -414,8 +563,8 @@
       ctx.fillRect(0, 0, cssW, cssH);
 
       const aliveColor = isFocus ? '#4b5563' : (isSlate ? '#fb657c' : '#e05256');
-      const emptyColor = isSlate ? 'rgba(148,163,184,0.14)' : 'rgba(120,110,99,0.14)';
-      const dotR = Math.max(0.85, cellPx * 0.34);
+      const emptyColor = isSlate ? 'rgba(148,163,184,0.16)' : 'rgba(120,110,99,0.16)';
+      const dotR = Math.max(1.05, cellPx * 0.34);
 
       for (let vr = 0; vr < vRows; vr++) {
         for (let vc = 0; vc < vCols; vc++) {
@@ -426,12 +575,34 @@
 
           ctx.fillStyle = val > 0 ? aliveColor : emptyColor;
           ctx.beginPath();
-          ctx.arc(cx, cy, val > 0 ? dotR : Math.max(0.55, dotR * 0.55), 0, Math.PI * 2);
+          ctx.arc(cx, cy, val > 0 ? dotR : Math.max(0.55, dotR * 0.45), 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // Live glowing flash for rival's recent clear rectangles
+      // Live 0.35s Aim Preview box (shows where rival is currently dragging)
+      if (session.aimPreview) {
+        const aim = session.aimPreview;
+        const v = Engine.canonicalRectToView(aim.r1, aim.c1, aim.r2, aim.c2, isTransposed);
+        const x = pad + v.vc1 * cellPx;
+        const y = pad + v.vr1 * cellPx;
+        const w = (v.vc2 - v.vc1 + 1) * cellPx;
+        const h = (v.vr2 - v.vr1 + 1) * cellPx;
+        const p = 0.45 + aim.progress * 0.55;
+
+        ctx.fillStyle = isSlate
+          ? `rgba(56, 189, 248, ${0.22 + aim.progress * 0.2})`
+          : `rgba(59, 130, 246, ${0.18 + aim.progress * 0.2})`;
+        ctx.fillRect(x, y, w, h);
+
+        ctx.strokeStyle = isSlate
+          ? `rgba(125, 211, 252, ${p})`
+          : `rgba(37, 99, 235, ${p})`;
+        ctx.lineWidth = 1.25;
+        ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
+      }
+
+      // Live glowing flash for rival's recent cleared rectangles
       for (let i = 0; i < session.flashes.length; i++) {
         const fl = session.flashes[i];
         const a = Math.max(0, fl.life / fl.maxLife);
@@ -441,11 +612,11 @@
         const w = (v.vc2 - v.vc1 + 1) * cellPx;
         const h = (v.vr2 - v.vr1 + 1) * cellPx;
 
-        ctx.fillStyle = `rgba(16, 185, 129, ${a * 0.35})`;
+        ctx.fillStyle = `rgba(16, 185, 129, ${a * 0.36})`;
         ctx.fillRect(x, y, w, h);
 
         ctx.strokeStyle = `rgba(245, 158, 11, ${a})`;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = 1.25;
         ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), Math.max(1, h - 1));
 
         ctx.fillStyle = `rgba(52, 211, 153, ${a})`;
@@ -456,7 +627,7 @@
           const cx = pad + vc * cellPx + cellPx * 0.5;
           const cy = pad + vr * cellPx + cellPx * 0.5;
           ctx.beginPath();
-          ctx.arc(cx, cy, Math.max(1.2, dotR * 1.2), 0, Math.PI * 2);
+          ctx.arc(cx, cy, Math.max(1.25, dotR * 1.18), 0, Math.PI * 2);
           ctx.fill();
         }
       }
