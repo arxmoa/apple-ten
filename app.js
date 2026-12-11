@@ -10,6 +10,7 @@
   const CORE_RATIO = 0.62;
   const GRID_GAP = 3;
   const COMBO_WINDOW_MS = 3000;
+  const MAX_HISTORY = 20;
 
   const THEMES = [
     { id: 'cream', shortLabel: '크림', themeColor: '#faf6ef' },
@@ -17,29 +18,61 @@
     { id: 'focus', shortLabel: '집중', themeColor: '#f3f4f6' },
   ];
 
+  const MODE_META = {
+    classic: {
+      label: '클래식',
+      bestLabel: 'CLASSIC BEST',
+      subtitle: '120초 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.',
+    },
+    daily: {
+      label: '데일리',
+      bestLabel: 'TODAY BEST',
+      subtitle: '한국 시간(KST) 오늘의 공통 보드로 하루 최고 기록에 도전하세요.',
+    },
+    zen: {
+      label: '젠 연습',
+      bestLabel: 'ZEN BEST',
+      subtitle: '시간 제한 없이 여유롭게 연습하고 막히면 <strong>힌트</strong>를 확인하세요.',
+    },
+  };
+
   const ui = {
     themeMeta: document.querySelector('meta[name="theme-color"]'),
     hudScore: document.getElementById('hud-score'),
     hudTime: document.getElementById('hud-time'),
+    hudMode: document.getElementById('hud-mode'),
     hudMoves: document.getElementById('hud-moves'),
     hudCombo: document.getElementById('hud-combo'),
-    hudSeed: document.getElementById('hud-seed'),
+    hudTarget: document.getElementById('hud-target'),
+    timeTrack: document.getElementById('time-track'),
     timeFill: document.getElementById('time-fill'),
+    zenBar: document.getElementById('zen-bar'),
+    zenMeta: document.getElementById('zen-meta'),
+    hintBtn: document.getElementById('hint-btn'),
+    zenFinishBtn: document.getElementById('zen-finish-btn'),
     themeBtn: document.getElementById('theme-btn'),
     muteBtn: document.getElementById('mute-btn'),
-    restartBtn: document.getElementById('restart-btn'),
+    menuBtn: document.getElementById('menu-btn'),
 
     boardStage: document.getElementById('board-stage'),
     boardFrame: document.getElementById('board-frame'),
     boardGrid: document.getElementById('board-grid'),
+    hintBox: document.getElementById('hint-box'),
     dragBox: document.getElementById('drag-box'),
     sumBadge: document.getElementById('sum-badge'),
 
     startOverlay: document.getElementById('start-overlay'),
-    seedBanner: document.getElementById('seed-banner'),
+    modeSubtitle: document.getElementById('mode-subtitle'),
+    challengeBanner: document.getElementById('challenge-banner'),
+    challengeText: document.getElementById('challenge-text'),
+    clearChallengeBtn: document.getElementById('clear-challenge-btn'),
+    modeTabs: Array.from(document.querySelectorAll('.mode-tab')),
+    bestLabel: document.getElementById('best-label'),
     bestScore: document.getElementById('best-score'),
+    secondStatLabel: document.getElementById('second-stat-label'),
     layoutLabel: document.getElementById('layout-label'),
     startBtn: document.getElementById('start-btn'),
+    openStatsBtn: document.getElementById('open-stats-btn'),
     titleMuteBtn: document.getElementById('title-mute-btn'),
     themeChips: Array.from(document.querySelectorAll('[data-theme-choice]')),
 
@@ -48,49 +81,130 @@
     overTitle: document.getElementById('over-title'),
     finalScore: document.getElementById('final-score'),
     newBestPill: document.getElementById('new-best-pill'),
+    challengeResultPill: document.getElementById('challenge-result-pill'),
     finalSeed: document.getElementById('final-seed'),
     finalRate: document.getElementById('final-rate'),
     finalCombo: document.getElementById('final-combo'),
     finalMaxClear: document.getElementById('final-max-clear'),
+    copyChallengeBtn: document.getElementById('copy-challenge-btn'),
+    overStatsBtn: document.getElementById('over-stats-btn'),
     retryNewBtn: document.getElementById('retry-new-btn'),
     retrySameBtn: document.getElementById('retry-same-btn'),
+    homeBtn: document.getElementById('home-btn'),
+
+    statsOverlay: document.getElementById('stats-overlay'),
+    closeStatsBtn: document.getElementById('close-stats-btn'),
+    statBestClassic: document.getElementById('stat-best-classic'),
+    statBestDaily: document.getElementById('stat-best-daily'),
+    statBestZen: document.getElementById('stat-best-zen'),
+    statTotalGames: document.getElementById('stat-total-games'),
+    statTotalApples: document.getElementById('stat-total-apples'),
+    clearHistoryBtn: document.getElementById('clear-history-btn'),
+    historyList: document.getElementById('history-list'),
+
+    toast: document.getElementById('app-toast'),
   };
 
   let meta = loadMeta();
-  let urlSeed = parseUrlSeed();
+  let activeChallenge = parseChallengeParams();
+  let selectedMode = activeChallenge.hasChallenge ? 'classic' : meta.lastMode;
+  let clearHistoryArmed = false;
+  let clearHistoryTimer = null;
+  let toastTimer = null;
+
   Audio.setMuted(meta.muted);
 
   function loadMeta() {
+    const today = Engine.getKstDateString();
+    const defaults = {
+      bestScore: 0,
+      bestByMode: { classic: 0, dailyAllTime: 0, zen: 0 },
+      dailyBest: { date: today, score: 0 },
+      totalGames: 0,
+      totalApples: 0,
+      history: [],
+      theme: 'cream',
+      muted: false,
+      lastMode: 'classic',
+    };
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { bestScore: 0, theme: 'cream', muted: false };
-      const parsed = JSON.parse(raw);
-      const validTheme = THEMES.some((t) => t.id === parsed.theme) ? parsed.theme : 'cream';
+      if (!raw) return defaults;
+      const p = JSON.parse(raw);
+      const validTheme = THEMES.some((t) => t.id === p.theme) ? p.theme : 'cream';
+      const validMode = ['classic', 'daily', 'zen'].includes(p.lastMode) ? p.lastMode : 'classic';
+      const legacyBest = Number(p.bestScore) || 0;
+      const bestClassic = Math.max(legacyBest, Number(p.bestByMode && p.bestByMode.classic) || 0);
+      const dailyObj = p.dailyBest && typeof p.dailyBest === 'object' ? p.dailyBest : { date: today, score: 0 };
       return {
-        bestScore: Number(parsed.bestScore) || 0,
+        bestScore: bestClassic,
+        bestByMode: {
+          classic: bestClassic,
+          dailyAllTime: Number(p.bestByMode && p.bestByMode.dailyAllTime) || 0,
+          zen: Number(p.bestByMode && p.bestByMode.zen) || 0,
+        },
+        dailyBest: {
+          date: typeof dailyObj.date === 'string' ? dailyObj.date : today,
+          score: Number(dailyObj.score) || 0,
+        },
+        totalGames: Number(p.totalGames) || 0,
+        totalApples: Number(p.totalApples) || 0,
+        history: Array.isArray(p.history) ? p.history.slice(0, MAX_HISTORY) : [],
         theme: validTheme,
-        muted: Boolean(parsed.muted),
+        muted: Boolean(p.muted),
+        lastMode: validMode,
       };
     } catch {
-      return { bestScore: 0, theme: 'cream', muted: false };
+      return defaults;
     }
   }
 
   function saveMeta() {
     try {
+      meta.bestScore = meta.bestByMode.classic;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(meta));
     } catch {
       // ignore storage errors
     }
   }
 
-  function parseUrlSeed() {
+  function getTodayDailyBest() {
+    const today = Engine.getKstDateString();
+    return meta.dailyBest.date === today ? meta.dailyBest.score : 0;
+  }
+
+  function parseChallengeParams() {
     try {
       const params = new URLSearchParams(window.location.search);
-      return Engine.sanitizeSeed(params.get('seed'));
+      const seed = Engine.sanitizeSeed(params.get('seed'));
+      const rawTarget = Number(params.get('target'));
+      const targetScore = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.floor(rawTarget) : 0;
+      return {
+        hasChallenge: Boolean(seed),
+        seed,
+        targetScore,
+      };
     } catch {
-      return '';
+      return { hasChallenge: false, seed: '', targetScore: 0 };
     }
+  }
+
+  function buildChallengeUrl(seed, score = 0) {
+    const cleanSeed = Engine.sanitizeSeed(seed) || Engine.generateSeed();
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const params = new URLSearchParams();
+    params.set('seed', cleanSeed);
+    if (score > 0) params.set('target', String(Math.floor(score)));
+    return `${base}?${params.toString()}`;
+  }
+
+  function showToast(msg, duration = 2200) {
+    clearTimeout(toastTimer);
+    ui.toast.textContent = msg;
+    ui.toast.hidden = false;
+    toastTimer = setTimeout(() => {
+      ui.toast.hidden = true;
+    }, duration);
   }
 
   function applyTheme(themeId) {
@@ -125,10 +239,54 @@
     syncMuteUI();
   }
 
+  function syncTitleUI() {
+    const today = Engine.getKstDateString();
+    const modeInfo = MODE_META[selectedMode] || MODE_META.classic;
+
+    ui.modeTabs.forEach((tab) => {
+      const isAct = tab.dataset.mode === selectedMode;
+      tab.classList.toggle('is-active', isAct);
+      tab.setAttribute('aria-selected', String(isAct));
+    });
+
+    ui.modeSubtitle.innerHTML = modeInfo.subtitle;
+    ui.bestLabel.textContent = modeInfo.bestLabel;
+
+    if (selectedMode === 'daily') {
+      ui.bestScore.textContent = String(getTodayDailyBest());
+      ui.secondStatLabel.textContent = 'KST DATE';
+      ui.layoutLabel.textContent = today;
+    } else if (selectedMode === 'zen') {
+      ui.bestScore.textContent = String(meta.bestByMode.zen);
+      ui.secondStatLabel.textContent = 'BOARD';
+      ui.layoutLabel.textContent = layout.isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+    } else {
+      ui.bestScore.textContent = String(meta.bestByMode.classic);
+      ui.secondStatLabel.textContent = 'BOARD';
+      ui.layoutLabel.textContent = layout.isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+    }
+
+    if (activeChallenge.hasChallenge) {
+      ui.challengeBanner.hidden = false;
+      const targetPart = activeChallenge.targetScore > 0
+        ? ` · 목표 ${activeChallenge.targetScore}점`
+        : '';
+      ui.challengeText.textContent = `시드 #${activeChallenge.seed}${targetPart}`;
+      ui.startBtn.textContent = '도전 시작';
+    } else {
+      ui.challengeBanner.hidden = true;
+      ui.startBtn.textContent = selectedMode === 'daily' ? `오늘(${today.slice(5)}) 플레이` : 'PLAY';
+    }
+  }
+
   // Runtime state
   let state = {
-    mode: 'title', // 'title' | 'playing' | 'gameover'
+    phase: 'title', // 'title' | 'playing' | 'gameover'
+    gameMode: 'classic', // 'classic' | 'daily' | 'zen'
+    dailyDate: '',
     seed: '',
+    targetScore: 0,
+    isChallenge: false,
     board: new Uint8Array(Engine.TOTAL_CELLS),
     analyzer: null,
     validMoves: 0,
@@ -138,8 +296,11 @@
     maxCombo: 1,
     lastClearTs: 0,
     timeLeft: GAME_DURATION,
+    elapsed: 0,
     lastTickTs: 0,
     lastUrgentSec: 11,
+    hintsUsed: 0,
+    activeHint: null, // { r1, c1, r2, c2, key }
   };
 
   let layout = {
@@ -169,6 +330,13 @@
     return Math.max(min, Math.min(max, v));
   }
 
+  function formatMmSs(sec) {
+    const total = Math.max(0, Math.floor(sec));
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
   function computeLayout() {
     const rect = ui.boardStage.getBoundingClientRect();
     const availW = Math.max(200, rect.width - 16);
@@ -196,7 +364,10 @@
     ui.boardGrid.style.gridTemplateColumns = `repeat(${viewCols}, ${cellSize}px)`;
     ui.boardGrid.style.gridTemplateRows = `repeat(${viewRows}, ${cellSize}px)`;
 
-    ui.layoutLabel.textContent = isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+    if (selectedMode !== 'daily') {
+      ui.layoutLabel.textContent = isTransposed ? '17 × 10 (가로)' : '10 × 17 (세로)';
+    }
+    positionHintBox();
   }
 
   function renderBoardDOM() {
@@ -230,11 +401,64 @@
     ui.boardGrid.innerHTML = '';
     ui.boardGrid.appendChild(frag);
     highlightedIndices = [];
+    positionHintBox();
   }
 
-  function initBoard(seedInput = '') {
-    const created = Engine.createCanonicalBoard(seedInput);
+  function clearHint() {
+    state.activeHint = null;
+    ui.hintBox.hidden = true;
+  }
+
+  function positionHintBox() {
+    const hint = state.activeHint;
+    if (!hint) {
+      ui.hintBox.hidden = true;
+      return;
+    }
+    const v = Engine.canonicalRectToView(hint.r1, hint.c1, hint.r2, hint.c2, layout.isTransposed);
+    const step = layout.cellSize + layout.gap;
+    const framePad = 6;
+    const left = framePad + v.vc1 * step - 2;
+    const top = framePad + v.vr1 * step - 2;
+    const width = (v.vc2 - v.vc1 + 1) * layout.cellSize + (v.vc2 - v.vc1) * layout.gap + 4;
+    const height = (v.vr2 - v.vr1 + 1) * layout.cellSize + (v.vr2 - v.vr1) * layout.gap + 4;
+
+    ui.hintBox.style.left = `${left}px`;
+    ui.hintBox.style.top = `${top}px`;
+    ui.hintBox.style.width = `${width}px`;
+    ui.hintBox.style.height = `${height}px`;
+    ui.hintBox.hidden = false;
+  }
+
+  function showZenHint() {
+    if (state.phase !== 'playing' || state.gameMode !== 'zen') return;
+    Audio.unlock();
+    const excludeKey = state.activeHint ? state.activeHint.key : '';
+    const scan = state.analyzer.scanValidMoves(excludeKey);
+    if (!scan.sample) {
+      showToast('남은 유효 조합이 없습니다.');
+      return;
+    }
+    state.activeHint = scan.sample;
+    state.hintsUsed += 1;
+    positionHintBox();
+    Audio.playHint();
+    updateHud();
+  }
+
+  function initBoard(options = {}) {
+    const gameMode = options.gameMode || 'classic';
+    const today = Engine.getKstDateString();
+    const seedToUse = gameMode === 'daily'
+      ? Engine.getDailySeed(today)
+      : (options.seed || '');
+
+    const created = Engine.createCanonicalBoard(seedToUse);
+    state.gameMode = gameMode;
+    state.dailyDate = gameMode === 'daily' ? today : '';
     state.seed = created.seed;
+    state.targetScore = Number(options.targetScore) > 0 ? Math.floor(options.targetScore) : 0;
+    state.isChallenge = Boolean(options.isChallenge);
     state.board = created.board;
     state.analyzer = Engine.createAnalyzer(state.board);
     state.validMoves = state.analyzer.scanValidMoves().count;
@@ -244,37 +468,97 @@
     state.maxCombo = 1;
     state.lastClearTs = 0;
     state.timeLeft = GAME_DURATION;
+    state.elapsed = 0;
     state.lastUrgentSec = 11;
+    state.hintsUsed = 0;
+    state.activeHint = null;
 
     FX.clear();
+    clearHint();
     clearDragVisuals();
+
+    const isZen = gameMode === 'zen';
+    ui.timeTrack.hidden = isZen;
+    ui.zenBar.hidden = !isZen;
+
     computeLayout();
     renderBoardDOM();
     updateHud();
   }
 
-  function startGame(seedInput = '') {
+  function startGame(options = {}) {
     Audio.unlock();
-    initBoard(seedInput);
-    state.mode = 'playing';
+    initBoard(options);
+    state.phase = 'playing';
     state.lastTickTs = performance.now();
     ui.startOverlay.hidden = true;
     ui.gameoverOverlay.hidden = true;
+    ui.statsOverlay.hidden = true;
     Audio.playStart();
   }
 
+  function recordRunToHistory(reason) {
+    const isDaily = state.gameMode === 'daily';
+    const today = state.dailyDate || Engine.getKstDateString();
+    let isNewBest = false;
+
+    if (state.gameMode === 'classic') {
+      if (state.score > meta.bestByMode.classic) {
+        meta.bestByMode.classic = state.score;
+        isNewBest = true;
+      }
+    } else if (isDaily) {
+      if (meta.dailyBest.date !== today) {
+        meta.dailyBest = { date: today, score: 0 };
+      }
+      if (state.score > meta.dailyBest.score) {
+        meta.dailyBest.score = state.score;
+        isNewBest = true;
+      }
+      if (state.score > meta.bestByMode.dailyAllTime) {
+        meta.bestByMode.dailyAllTime = state.score;
+      }
+    } else if (state.gameMode === 'zen') {
+      if (state.score > meta.bestByMode.zen) {
+        meta.bestByMode.zen = state.score;
+        isNewBest = true;
+      }
+    }
+
+    meta.totalGames += 1;
+    meta.totalApples += state.score;
+
+    const entry = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      mode: state.gameMode,
+      seed: state.seed,
+      score: state.score,
+      maxClear: state.maxClear,
+      maxCombo: state.maxCombo,
+      timeLeft: state.gameMode === 'zen' ? null : Number(state.timeLeft.toFixed(1)),
+      elapsed: Math.round(state.elapsed),
+      reason,
+      playedAt: new Date().toISOString(),
+    };
+
+    meta.history.unshift(entry);
+    if (meta.history.length > MAX_HISTORY) {
+      meta.history = meta.history.slice(0, MAX_HISTORY);
+    }
+
+    saveMeta();
+    return isNewBest;
+  }
+
   function endGame(reason) {
-    if (state.mode === 'gameover') return;
-    state.mode = 'gameover';
+    if (state.phase === 'gameover') return;
+    state.phase = 'gameover';
+    clearHint();
     clearDragVisuals();
     Audio.playGameOver(reason);
 
-    const isNewBest = state.score > meta.bestScore;
-    if (isNewBest) {
-      meta.bestScore = state.score;
-      saveMeta();
-      ui.bestScore.textContent = String(meta.bestScore);
-    }
+    const isNewBest = recordRunToHistory(reason);
+    syncTitleUI();
 
     if (reason === 'perfect') {
       ui.overEyebrow.textContent = 'ALL CLEAR';
@@ -282,6 +566,9 @@
     } else if (reason === 'deadlock') {
       ui.overEyebrow.textContent = 'NO MOVES LEFT';
       ui.overTitle.textContent = '더 이상 조합 없음';
+    } else if (reason === 'manual') {
+      ui.overEyebrow.textContent = 'ZEN COMPLETE';
+      ui.overTitle.textContent = '연습 종료';
     } else {
       ui.overEyebrow.textContent = 'TIME UP';
       ui.overTitle.textContent = '시간 종료';
@@ -289,26 +576,49 @@
 
     ui.finalScore.textContent = String(state.score);
     ui.newBestPill.hidden = !isNewBest;
-    ui.finalSeed.textContent = `SEED #${state.seed}`;
+
+    if (state.targetScore > 0) {
+      const beaten = state.score > state.targetScore;
+      ui.challengeResultPill.hidden = false;
+      ui.challengeResultPill.classList.toggle('is-win', beaten);
+      ui.challengeResultPill.classList.toggle('is-miss', !beaten);
+      ui.challengeResultPill.textContent = beaten
+        ? `도전 성공 (+${state.score - state.targetScore})`
+        : `목표까지 -${state.targetScore - state.score}`;
+    } else {
+      ui.challengeResultPill.hidden = true;
+    }
+
+    const modeName = MODE_META[state.gameMode].label;
+    ui.finalSeed.textContent = `${modeName} · SEED #${state.seed}`;
     ui.finalRate.textContent = `${Math.round((state.score / Engine.TOTAL_CELLS) * 100)}%`;
     ui.finalCombo.textContent = `x${state.maxCombo}`;
     ui.finalMaxClear.textContent = `${state.maxClear}개`;
+
+    ui.retryNewBtn.textContent = state.gameMode === 'daily' ? '오늘 보드 재도전' : '새 보드로 다시';
+    ui.retrySameBtn.hidden = state.gameMode === 'daily';
 
     ui.gameoverOverlay.hidden = false;
   }
 
   function updateHud(nowTs = performance.now()) {
     ui.hudScore.textContent = String(state.score);
-    const t = Math.max(0, state.timeLeft);
-    ui.hudTime.textContent = t.toFixed(1);
-    ui.hudTime.classList.toggle('is-urgent', t <= 10);
+    ui.hudMode.textContent = MODE_META[state.gameMode].label;
 
-    ui.timeFill.style.width = `${clamp((t / GAME_DURATION) * 100, 0, 100)}%`;
-    ui.timeFill.classList.toggle('is-urgent', t <= 10);
+    if (state.gameMode === 'zen') {
+      ui.hudTime.textContent = formatMmSs(state.elapsed);
+      ui.hudTime.classList.remove('is-urgent');
+      ui.zenMeta.textContent = `젠 연습 · 힌트 ${state.hintsUsed}회`;
+    } else {
+      const t = Math.max(0, state.timeLeft);
+      ui.hudTime.textContent = t.toFixed(1);
+      ui.hudTime.classList.toggle('is-urgent', t <= 10);
+      ui.timeFill.style.width = `${clamp((t / GAME_DURATION) * 100, 0, 100)}%`;
+      ui.timeFill.classList.toggle('is-urgent', t <= 10);
+    }
 
     ui.hudMoves.textContent = `조합 ${state.validMoves}`;
     ui.hudMoves.classList.toggle('is-low', state.validMoves > 0 && state.validMoves <= 5);
-    ui.hudSeed.textContent = `#${state.seed}`;
 
     const comboAlive = state.combo >= 2 && state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= COMBO_WINDOW_MS;
     if (comboAlive) {
@@ -316,6 +626,15 @@
       ui.hudCombo.textContent = `x${state.combo}`;
     } else {
       ui.hudCombo.hidden = true;
+    }
+
+    if (state.targetScore > 0) {
+      const beaten = state.score > state.targetScore;
+      ui.hudTarget.hidden = false;
+      ui.hudTarget.classList.toggle('is-beaten', beaten);
+      ui.hudTarget.textContent = beaten ? `목표 돌파!` : `목표 ${state.targetScore}`;
+    } else {
+      ui.hudTarget.hidden = true;
     }
   }
 
@@ -494,6 +813,8 @@
 
     const cleared = popItems.length;
     if (cleared > 0) {
+      clearHint();
+
       const now = performance.now();
       if (state.lastClearTs > 0 && now - state.lastClearTs <= COMBO_WINDOW_MS) {
         state.combo += 1;
@@ -525,10 +846,85 @@
     }
   }
 
+  // Stats & History Modal
+  function renderStatsModal() {
+    ui.statBestClassic.textContent = String(meta.bestByMode.classic);
+    ui.statBestDaily.textContent = String(getTodayDailyBest());
+    ui.statBestZen.textContent = String(meta.bestByMode.zen);
+    ui.statTotalGames.textContent = `${meta.totalGames}판`;
+    ui.statTotalApples.textContent = `${meta.totalApples.toLocaleString()}개`;
+
+    if (!meta.history.length) {
+      ui.historyList.innerHTML = '<div class="history-empty">아직 기록된 플레이 전적이 없어요.</div>';
+      return;
+    }
+
+    ui.historyList.innerHTML = meta.history
+      .map((item) => {
+        const mInfo = MODE_META[item.mode] || MODE_META.classic;
+        const modeCls = item.mode === 'daily' ? ' is-daily' : (item.mode === 'zen' ? ' is-zen' : '');
+        const timeText = item.mode === 'zen'
+          ? `경과 ${formatMmSs(item.elapsed || 0)}`
+          : `남은 ${item.timeLeft != null ? `${item.timeLeft}s` : '0s'}`;
+        return `
+          <div class="history-item">
+            <div class="history-main">
+              <div class="history-top">
+                <span class="history-score">${item.score}점</span>
+                <span class="history-mode${modeCls}">${mInfo.label}</span>
+              </div>
+              <div class="history-sub">최대 ${item.maxClear}개 · ${timeText} · #${item.seed}</div>
+            </div>
+            <button type="button" class="history-play" data-replay-seed="${item.seed}" data-replay-mode="${item.mode}" data-replay-score="${item.score}">재도전</button>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function openStatsModal() {
+    resetClearHistoryArm();
+    renderStatsModal();
+    ui.statsOverlay.hidden = false;
+  }
+
+  function closeStatsModal() {
+    resetClearHistoryArm();
+    ui.statsOverlay.hidden = true;
+  }
+
+  function resetClearHistoryArm() {
+    clearHistoryArmed = false;
+    clearTimeout(clearHistoryTimer);
+    ui.clearHistoryBtn.textContent = '기록 비우기';
+  }
+
+  // Copy Challenge Link
+  async function copyChallengeLink() {
+    const url = buildChallengeUrl(state.seed, state.score);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const temp = document.createElement('textarea');
+        temp.value = url;
+        temp.style.position = 'fixed';
+        temp.style.opacity = '0';
+        document.body.appendChild(temp);
+        temp.select();
+        document.execCommand('copy');
+        temp.remove();
+      }
+      showToast(`도전 링크 복사 완료 (#${state.seed} · 목표 ${state.score}점)`);
+    } catch {
+      showToast('링크 복사에 실패했어요.');
+    }
+  }
+
   // Pointer event wiring
   ui.boardStage.addEventListener('pointerdown', (e) => {
     Audio.unlock();
-    if (state.mode !== 'playing') return;
+    if (state.phase !== 'playing') return;
     if (drag.active) return;
 
     e.preventDefault();
@@ -587,11 +983,126 @@
     }, 60);
   });
 
-  // Controls
-  ui.startBtn.addEventListener('click', () => startGame(urlSeed));
-  ui.restartBtn.addEventListener('click', () => startGame(''));
-  ui.retryNewBtn.addEventListener('click', () => startGame(''));
-  ui.retrySameBtn.addEventListener('click', () => startGame(state.seed));
+  // Mode Tabs & Challenge Controls
+  function clearIncomingChallenge(silent = false) {
+    activeChallenge = { hasChallenge: false, seed: '', targetScore: 0 };
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {
+      // ignore on file://
+    }
+    syncTitleUI();
+    if (!silent) showToast('도전 링크를 해제했어요.');
+  }
+
+  ui.modeTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const nextMode = tab.dataset.mode;
+      if (!nextMode) return;
+      selectedMode = nextMode;
+      meta.lastMode = nextMode;
+      saveMeta();
+
+      if (activeChallenge.hasChallenge && nextMode !== 'classic') {
+        clearIncomingChallenge(true);
+        showToast(`${MODE_META[nextMode].label} 모드로 전환했어요.`);
+      } else {
+        syncTitleUI();
+      }
+    });
+  });
+
+  ui.clearChallengeBtn.addEventListener('click', () => clearIncomingChallenge(false));
+
+  ui.startBtn.addEventListener('click', () => {
+    if (activeChallenge.hasChallenge) {
+      startGame({
+        gameMode: 'classic',
+        seed: activeChallenge.seed,
+        targetScore: activeChallenge.targetScore,
+        isChallenge: true,
+      });
+    } else {
+      startGame({ gameMode: selectedMode });
+    }
+  });
+
+  ui.menuBtn.addEventListener('click', () => {
+    state.phase = 'title';
+    clearHint();
+    clearDragVisuals();
+    FX.clear();
+    syncTitleUI();
+    ui.gameoverOverlay.hidden = true;
+    ui.startOverlay.hidden = false;
+  });
+
+  ui.hintBtn.addEventListener('click', showZenHint);
+  ui.zenFinishBtn.addEventListener('click', () => {
+    if (state.phase === 'playing' && state.gameMode === 'zen') {
+      endGame('manual');
+    }
+  });
+
+  ui.copyChallengeBtn.addEventListener('click', copyChallengeLink);
+
+  ui.retryNewBtn.addEventListener('click', () => {
+    if (state.gameMode === 'daily') {
+      startGame({ gameMode: 'daily' });
+    } else {
+      startGame({ gameMode: state.gameMode });
+    }
+  });
+
+  ui.retrySameBtn.addEventListener('click', () => {
+    startGame({
+      gameMode: state.gameMode,
+      seed: state.seed,
+      targetScore: state.targetScore || state.score,
+      isChallenge: state.isChallenge || state.targetScore > 0,
+    });
+  });
+
+  ui.homeBtn.addEventListener('click', () => {
+    state.phase = 'title';
+    ui.gameoverOverlay.hidden = true;
+    syncTitleUI();
+    ui.startOverlay.hidden = false;
+  });
+
+  ui.openStatsBtn.addEventListener('click', openStatsModal);
+  ui.overStatsBtn.addEventListener('click', openStatsModal);
+  ui.closeStatsBtn.addEventListener('click', closeStatsModal);
+
+  ui.clearHistoryBtn.addEventListener('click', () => {
+    if (!clearHistoryArmed) {
+      clearHistoryArmed = true;
+      ui.clearHistoryBtn.textContent = '한 번 더 누르면 삭제';
+      clearTimeout(clearHistoryTimer);
+      clearHistoryTimer = setTimeout(resetClearHistoryArm, 3200);
+      return;
+    }
+    meta.history = [];
+    saveMeta();
+    resetClearHistoryArm();
+    renderStatsModal();
+    showToast('최근 전적 목록을 비웠어요.');
+  });
+
+  ui.historyList.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-replay-seed]');
+    if (!btn) return;
+    const seed = btn.dataset.replaySeed;
+    const mode = btn.dataset.replayMode || 'classic';
+    const prevScore = Number(btn.dataset.replayScore) || 0;
+    startGame({
+      gameMode: mode === 'zen' ? 'zen' : 'classic',
+      seed,
+      targetScore: mode === 'zen' ? 0 : prevScore,
+      isChallenge: mode !== 'zen',
+    });
+  });
+
   ui.themeBtn.addEventListener('click', cycleTheme);
   ui.muteBtn.addEventListener('click', toggleMute);
   ui.titleMuteBtn.addEventListener('click', toggleMute);
@@ -605,21 +1116,24 @@
 
   // Main Timer Loop
   function tick(now) {
-    if (state.mode === 'playing') {
+    if (state.phase === 'playing') {
       const dt = Math.min((now - state.lastTickTs) / 1000, 0.15);
       state.lastTickTs = now;
-      state.timeLeft = Math.max(0, state.timeLeft - dt);
+      state.elapsed += dt;
 
-      const secCeil = Math.ceil(state.timeLeft);
-      if (secCeil > 0 && secCeil <= 10 && secCeil < state.lastUrgentSec) {
-        state.lastUrgentSec = secCeil;
-        Audio.playCountdownTick(secCeil);
-      }
-
-      updateHud(now);
-
-      if (state.timeLeft <= 0) {
-        endGame('time');
+      if (state.gameMode !== 'zen') {
+        state.timeLeft = Math.max(0, state.timeLeft - dt);
+        const secCeil = Math.ceil(state.timeLeft);
+        if (secCeil > 0 && secCeil <= 10 && secCeil < state.lastUrgentSec) {
+          state.lastUrgentSec = secCeil;
+          Audio.playCountdownTick(secCeil);
+        }
+        updateHud(now);
+        if (state.timeLeft <= 0) {
+          endGame('time');
+        }
+      } else {
+        updateHud(now);
       }
     } else {
       state.lastTickTs = now;
@@ -630,11 +1144,12 @@
   // Init
   applyTheme(meta.theme);
   syncMuteUI();
-  ui.bestScore.textContent = String(meta.bestScore);
-  if (urlSeed) {
-    ui.seedBanner.textContent = `지정 시드 #${urlSeed} 보드로 시작합니다`;
-    ui.seedBanner.hidden = false;
-  }
-  initBoard(urlSeed);
+  initBoard({
+    gameMode: activeChallenge.hasChallenge ? 'classic' : selectedMode,
+    seed: activeChallenge.hasChallenge ? activeChallenge.seed : '',
+    targetScore: activeChallenge.targetScore,
+    isChallenge: activeChallenge.hasChallenge,
+  });
+  syncTitleUI();
   requestAnimationFrame(tick);
 })();

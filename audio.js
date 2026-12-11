@@ -76,7 +76,6 @@
     if (!c || !master) return;
     const t = c.currentTime + delay;
 
-    // Fundamental warm sine with tiny wooden attack pitch-pop
     const osc1 = c.createOscillator();
     const g1 = c.createGain();
     osc1.type = 'sine';
@@ -92,7 +91,6 @@
     osc1.start(t);
     osc1.stop(t + duration + 0.02);
 
-    // Soft wooden overtone (4th harmonic decays very fast, classic marimba mallet)
     const osc2 = c.createOscillator();
     const g2 = c.createGain();
     osc2.type = 'triangle';
@@ -108,7 +106,6 @@
     osc2.stop(t + 0.1);
   }
 
-  // Crisp snap when dragging sum hits exactly 10
   function playSnapTen() {
     const c = ensureContext();
     if (c && master) {
@@ -131,7 +128,6 @@
     haptic(8);
   }
 
-  // Ascending marimba pop on clear; adds chord shimmer for 3+ apples
   function playClear(combo = 1, count = 2) {
     const idx = Math.min(SCALE.length - 1, Math.max(0, combo - 1));
     const baseFreq = SCALE[idx];
@@ -139,7 +135,6 @@
     playMarimbaNote(baseFreq, 0.26, 0.24, 0);
 
     if (count >= 3) {
-      // Harmonious fifth + octave sparkle for multi-apple clear
       playMarimbaNote(baseFreq * 1.25, 0.18, 0.26, 0.03);
       playMarimbaNote(baseFreq * 1.5, 0.16, 0.3, 0.06);
       if (count >= 4) {
@@ -147,13 +142,17 @@
       }
       haptic([12, 16, 16]);
     } else {
-      // Soft crisp pop harmonic
       playMarimbaNote(baseFreq * 1.5, 0.09, 0.14, 0.015);
       haptic(11);
     }
   }
 
-  // Subtle countdown tick during final 10 seconds
+  function playHint() {
+    playMarimbaNote(880, 0.14, 0.22, 0);
+    playMarimbaNote(1318.51, 0.14, 0.28, 0.065);
+    haptic(8);
+  }
+
   function playCountdownTick(secLeft) {
     const c = ensureContext();
     if (!c || !master) return;
@@ -202,6 +201,7 @@
     haptic,
     playSnapTen,
     playClear,
+    playHint,
     playCountdownTick,
     playStart,
     playGameOver,

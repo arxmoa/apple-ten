@@ -30,6 +30,31 @@
     return out;
   }
 
+  // Returns YYYY-MM-DD in Korea Standard Time (Asia/Seoul, UTC+9)
+  function getKstDateString(date = new Date()) {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Seoul',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+      const str = fmt.format(date);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    } catch {
+      // fallback below
+    }
+    const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
+    const y = kst.getUTCFullYear();
+    const m = String(kst.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(kst.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function getDailySeed(kstDateStr = getKstDateString()) {
+    return sanitizeSeed(kstDateStr);
+  }
+
   // FNV-1a 32-bit hash + Mulberry32 deterministic PRNG
   function hashSeed(str) {
     let h = 2166136261 >>> 0;
@@ -90,7 +115,6 @@
       return;
     }
 
-    // Extreme fallback: adjust two unlocked cells
     const unlocked = [];
     for (let i = 0; i < TOTAL_CELLS; i++) {
       if (!lockedIndices || !lockedIndices.has(i)) unlocked.push(i);
@@ -125,7 +149,6 @@
       }
     }
 
-    // Guaranteed deterministic fallback: plant 12 disjoint horizontal pairs summing to 10
     const locked = new Set();
     for (let p = 0; p < MIN_ADJACENT_PAIRS; p++) {
       const r = p;
@@ -192,20 +215,21 @@
     }
 
     // Scans all 8,415 rectangles in O(R^2 * C^2) (< 0.4ms)
-    // Counts distinct minimal bounding rectangles summing to 10 (exact deadlock detection)
-    function scanValidMoves() {
+    // Counts distinct minimal bounding rectangles summing to 10
+    function scanValidMoves(excludeKey = '') {
       let count = 0;
-      let sample = null;
+      let best = null;
+      let bestScore = Infinity;
+      let fallback = null;
 
       for (let r1 = 0; r1 < CANONICAL_ROWS; r1++) {
         for (let r2 = r1; r2 < CANONICAL_ROWS; r2++) {
           for (let c1 = 0; c1 < CANONICAL_COLS; c1++) {
             for (let c2 = c1; c2 < CANONICAL_COLS; c2++) {
               const s = rectSum(r1, c1, r2, c2);
-              if (s > TARGET_SUM) break; // monotone non-decreasing as c2 increases
+              if (s > TARGET_SUM) break;
               if (s !== TARGET_SUM) continue;
 
-              // Check minimal bounding box so empty margins aren't double-counted
               if (
                 rectCount(r1, c1, r1, c2) > 0 &&
                 rectCount(r2, c1, r2, c2) > 0 &&
@@ -213,8 +237,17 @@
                 rectCount(r1, c2, r2, c2) > 0
               ) {
                 count += 1;
-                if (!sample) {
-                  sample = { r1, c1, r2, c2 };
+                const key = `${r1},${c1},${r2},${c2}`;
+                const area = (r2 - r1 + 1) * (c2 - c1 + 1);
+                const apples = rectCount(r1, c1, r2, c2);
+                const rank = area * 10 + apples;
+
+                if (!fallback) {
+                  fallback = { r1, c1, r2, c2, key, apples };
+                }
+                if (key !== excludeKey && rank < bestScore) {
+                  bestScore = rank;
+                  best = { r1, c1, r2, c2, key, apples };
                 }
               }
             }
@@ -222,7 +255,7 @@
         }
       }
 
-      return { count, sample };
+      return { count, sample: best || fallback };
     }
 
     rebuild();
@@ -246,6 +279,13 @@
     return { r1: vr1, c1: vc1, r2: vr2, c2: vc2 };
   }
 
+  function canonicalRectToView(r1, c1, r2, c2, isTransposed) {
+    if (isTransposed) {
+      return { vr1: c1, vc1: r1, vr2: c2, vc2: r2 };
+    }
+    return { vr1: r1, vc1: c1, vr2: r2, vc2: c2 };
+  }
+
   window.AppleEngine = {
     CANONICAL_ROWS,
     CANONICAL_COLS,
@@ -253,10 +293,13 @@
     TARGET_SUM,
     sanitizeSeed,
     generateSeed,
+    getKstDateString,
+    getDailySeed,
     createRng,
     createCanonicalBoard,
     createAnalyzer,
     viewToCanonical,
     viewRectToCanonical,
+    canonicalRectToView,
   };
 })();

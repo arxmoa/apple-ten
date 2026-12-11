@@ -23,27 +23,37 @@
         <div class="hud-center">
           <strong id="hud-time" class="time-value">120.0</strong>
           <div class="meta-pills">
+            <span id="hud-mode" class="meta-pill is-mode">클래식</span>
             <span id="hud-moves" class="meta-pill">조합 0</span>
             <span id="hud-combo" class="meta-pill is-combo" hidden>x2</span>
-            <span id="hud-seed" class="meta-pill is-muted">#------</span>
+            <span id="hud-target" class="meta-pill is-target" hidden>목표 0</span>
           </div>
         </div>
 
         <div class="hud-actions">
           <button id="theme-btn" class="hud-btn" type="button" aria-label="테마 전환" title="테마 전환">크림</button>
           <button id="mute-btn" class="hud-btn" type="button" aria-label="사운드 전환" title="사운드 전환">SFX</button>
-          <button id="restart-btn" class="hud-btn" type="button" aria-label="새 보드로 다시 시작" title="새 판">새판</button>
+          <button id="menu-btn" class="hud-btn" type="button" aria-label="타이틀로 이동" title="메뉴">메뉴</button>
         </div>
       </div>
 
-      <div class="time-track" aria-hidden="true">
+      <div id="time-track" class="time-track" aria-hidden="true">
         <div id="time-fill" class="time-fill"></div>
+      </div>
+
+      <div id="zen-bar" class="zen-bar" hidden>
+        <span id="zen-meta" class="zen-meta">젠 연습 · 힌트 0회</span>
+        <div class="zen-actions">
+          <button id="hint-btn" class="zen-btn is-hint" type="button">힌트 보기</button>
+          <button id="zen-finish-btn" class="zen-btn" type="button">종료</button>
+        </div>
       </div>
     </header>
 
     <main id="board-stage" class="board-stage">
       <div id="board-frame" class="board-frame">
         <div id="board-grid" class="board-grid" role="application" aria-label="사과게임 보드"></div>
+        <div id="hint-box" class="hint-box" hidden aria-hidden="true"></div>
       </div>
     </main>
   </div>
@@ -56,19 +66,33 @@
   <!-- Start Overlay -->
   <div id="start-overlay" class="overlay">
     <div class="card">
-      <div class="eyebrow">MAKE 10 // STAGE 2 JUICE</div>
+      <div class="eyebrow">MAKE 10 // STAGE 3 MODES</div>
       <h1 class="title">APPLE <span>TEN</span></h1>
-      <p class="subtitle">드래그한 사과의 합이 <strong>정확히 10</strong>이면 톡 터집니다.</p>
+      <p id="mode-subtitle" class="subtitle">120초 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.</p>
 
-      <div id="seed-banner" class="seed-banner" hidden></div>
+      <!-- Challenge Link Banner -->
+      <div id="challenge-banner" class="challenge-banner" hidden>
+        <div class="challenge-head">
+          <span class="challenge-tag">CHALLENGE LINK</span>
+          <button id="clear-challenge-btn" class="link-btn" type="button">해제</button>
+        </div>
+        <div id="challenge-text" class="challenge-text"></div>
+      </div>
+
+      <!-- 3 Game Mode Tabs -->
+      <div class="mode-tabs" role="tablist" aria-label="게임 모드 선택">
+        <button type="button" class="mode-tab is-active" role="tab" data-mode="classic">클래식</button>
+        <button type="button" class="mode-tab" role="tab" data-mode="daily">데일리</button>
+        <button type="button" class="mode-tab" role="tab" data-mode="zen">젠 연습</button>
+      </div>
 
       <div class="stat-strip">
         <div class="stat-box">
-          <span class="stat-label">BEST SCORE</span>
+          <span id="best-label" class="stat-label">CLASSIC BEST</span>
           <strong id="best-score">0</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-label">BOARD</span>
+          <span id="second-stat-label" class="stat-label">BOARD</span>
           <strong id="layout-label">10 × 17</strong>
         </div>
       </div>
@@ -82,12 +106,13 @@
       </div>
 
       <div class="quick-row">
+        <button id="open-stats-btn" class="pill-btn" type="button">전적 · 통계</button>
         <button id="title-mute-btn" class="pill-btn" type="button">사운드: ON</button>
       </div>
 
       <div class="tips">
-        <span>3초 이내 연속 제거 시 음계가 올라가는 템포 콤보 발동</span>
-        <span>모바일 세로(10×17) · PC 가로(17×10) 시드 100% 호환</span>
+        <span>데일리 보드는 한국 시간(KST) 자정마다 모두 같은 보드로 갱신됩니다</span>
+        <span>폰(10×17) · PC(17×10) 전치 호환으로 같은 시드 대결 가능</span>
       </div>
     </div>
   </div>
@@ -101,8 +126,11 @@
       <div class="final-score-box">
         <span class="stat-label">FINAL SCORE</span>
         <div id="final-score" class="final-score">0</div>
-        <span id="new-best-pill" class="new-best-pill" hidden>NEW BEST</span>
-        <div id="final-seed" class="final-seed">SEED #------</div>
+        <div class="final-badges">
+          <span id="new-best-pill" class="badge-pill is-gold" hidden>NEW BEST</span>
+          <span id="challenge-result-pill" class="badge-pill is-win" hidden></span>
+        </div>
+        <div id="final-seed" class="final-seed">클래식 · SEED #------</div>
       </div>
 
       <div class="stat-strip three">
@@ -120,10 +148,67 @@
         </div>
       </div>
 
+      <div class="share-row">
+        <button id="copy-challenge-btn" class="share-btn" type="button">도전 링크 복사</button>
+        <button id="over-stats-btn" class="share-btn is-muted" type="button">전적 보기</button>
+      </div>
+
       <button id="retry-new-btn" class="cta-btn" type="button">새 보드로 다시</button>
-      <button id="retry-same-btn" class="ghost-btn" type="button">같은 시드 다시 도전</button>
+      <div class="secondary-row">
+        <button id="retry-same-btn" class="ghost-btn compact" type="button">같은 시드 재도전</button>
+        <button id="home-btn" class="ghost-btn compact" type="button">타이틀로</button>
+      </div>
     </div>
   </div>
+
+  <!-- Local Stats & Recent 20 Runs Overlay -->
+  <div id="stats-overlay" class="overlay" hidden>
+    <div class="card stats-card">
+      <div class="stats-head">
+        <div>
+          <div class="eyebrow align-left">LOCAL ARCHIVE</div>
+          <h2 class="over-title align-left no-mb">전적 · 통계</h2>
+        </div>
+        <button id="close-stats-btn" class="hud-btn" type="button">닫기</button>
+      </div>
+
+      <div class="stat-strip three compact-mb">
+        <div class="stat-box">
+          <span class="stat-label">클래식 최고</span>
+          <strong id="stat-best-classic">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">오늘 데일리</span>
+          <strong id="stat-best-daily">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">젠 최고</span>
+          <strong id="stat-best-zen">0</strong>
+        </div>
+      </div>
+
+      <div class="stat-strip compact-mb">
+        <div class="stat-box">
+          <span class="stat-label">총 플레이</span>
+          <strong id="stat-total-games">0판</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">누적 제거 사과</span>
+          <strong id="stat-total-apples">0개</strong>
+        </div>
+      </div>
+
+      <div class="history-head">
+        <span class="stat-label">최근 20판 기록 (시드 터치 시 재도전)</span>
+        <button id="clear-history-btn" class="link-btn danger-link" type="button">기록 비우기</button>
+      </div>
+
+      <div id="history-list" class="history-list"></div>
+    </div>
+  </div>
+
+  <!-- Global Toast -->
+  <div id="app-toast" class="app-toast" role="status" aria-live="polite" hidden></div>
 
   <script src="./audio.js" defer></script>
   <script src="./fx.js" defer></script>
