@@ -2,17 +2,31 @@
   'use strict';
 
   const Engine = window.AppleEngine;
+  const Audio = window.AppleAudio;
+  const FX = window.AppleFX;
+
   const STORAGE_KEY = 'apple_ten_v1';
   const GAME_DURATION = 120;
   const CORE_RATIO = 0.62;
   const GRID_GAP = 3;
+  const COMBO_WINDOW_MS = 3000;
+
+  const THEMES = [
+    { id: 'cream', shortLabel: '크림', themeColor: '#faf6ef' },
+    { id: 'slate', shortLabel: '다크', themeColor: '#111620' },
+    { id: 'focus', shortLabel: '집중', themeColor: '#f3f4f6' },
+  ];
 
   const ui = {
+    themeMeta: document.querySelector('meta[name="theme-color"]'),
     hudScore: document.getElementById('hud-score'),
     hudTime: document.getElementById('hud-time'),
     hudMoves: document.getElementById('hud-moves'),
+    hudCombo: document.getElementById('hud-combo'),
     hudSeed: document.getElementById('hud-seed'),
     timeFill: document.getElementById('time-fill'),
+    themeBtn: document.getElementById('theme-btn'),
+    muteBtn: document.getElementById('mute-btn'),
     restartBtn: document.getElementById('restart-btn'),
 
     boardStage: document.getElementById('board-stage'),
@@ -26,6 +40,8 @@
     bestScore: document.getElementById('best-score'),
     layoutLabel: document.getElementById('layout-label'),
     startBtn: document.getElementById('start-btn'),
+    titleMuteBtn: document.getElementById('title-mute-btn'),
+    themeChips: Array.from(document.querySelectorAll('[data-theme-choice]')),
 
     gameoverOverlay: document.getElementById('gameover-overlay'),
     overEyebrow: document.getElementById('over-eyebrow'),
@@ -34,7 +50,7 @@
     newBestPill: document.getElementById('new-best-pill'),
     finalSeed: document.getElementById('final-seed'),
     finalRate: document.getElementById('final-rate'),
-    finalTime: document.getElementById('final-time'),
+    finalCombo: document.getElementById('final-combo'),
     finalMaxClear: document.getElementById('final-max-clear'),
     retryNewBtn: document.getElementById('retry-new-btn'),
     retrySameBtn: document.getElementById('retry-same-btn'),
@@ -42,15 +58,21 @@
 
   let meta = loadMeta();
   let urlSeed = parseUrlSeed();
+  Audio.setMuted(meta.muted);
 
   function loadMeta() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { bestScore: 0 };
+      if (!raw) return { bestScore: 0, theme: 'cream', muted: false };
       const parsed = JSON.parse(raw);
-      return { bestScore: Number(parsed.bestScore) || 0 };
+      const validTheme = THEMES.some((t) => t.id === parsed.theme) ? parsed.theme : 'cream';
+      return {
+        bestScore: Number(parsed.bestScore) || 0,
+        theme: validTheme,
+        muted: Boolean(parsed.muted),
+      };
     } catch {
-      return { bestScore: 0 };
+      return { bestScore: 0, theme: 'cream', muted: false };
     }
   }
 
@@ -71,6 +93,38 @@
     }
   }
 
+  function applyTheme(themeId) {
+    const found = THEMES.find((t) => t.id === themeId) || THEMES[0];
+    meta.theme = found.id;
+    document.documentElement.setAttribute('data-theme', found.id);
+    if (ui.themeMeta) ui.themeMeta.setAttribute('content', found.themeColor);
+    ui.themeBtn.textContent = found.shortLabel;
+    ui.themeChips.forEach((chip) => {
+      chip.classList.toggle('is-active', chip.dataset.themeChoice === found.id);
+    });
+    saveMeta();
+  }
+
+  function cycleTheme() {
+    const idx = THEMES.findIndex((t) => t.id === meta.theme);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    applyTheme(next.id);
+  }
+
+  function syncMuteUI() {
+    ui.muteBtn.textContent = meta.muted ? 'MUTE' : 'SFX';
+    ui.muteBtn.classList.toggle('is-muted', meta.muted);
+    ui.titleMuteBtn.textContent = meta.muted ? '사운드: OFF' : '사운드: ON';
+  }
+
+  function toggleMute() {
+    meta.muted = !meta.muted;
+    Audio.setMuted(meta.muted);
+    if (!meta.muted) Audio.unlock();
+    saveMeta();
+    syncMuteUI();
+  }
+
   // Runtime state
   let state = {
     mode: 'title', // 'title' | 'playing' | 'gameover'
@@ -80,11 +134,14 @@
     validMoves: 0,
     score: 0,
     maxClear: 0,
+    combo: 0,
+    maxCombo: 1,
+    lastClearTs: 0,
     timeLeft: GAME_DURATION,
     lastTickTs: 0,
+    lastUrgentSec: 11,
   };
 
-  // Layout geometry (supports live portrait 10x17 <-> landscape 17x10 transpose)
   let layout = {
     isTransposed: false,
     viewRows: Engine.CANONICAL_ROWS,
@@ -93,11 +150,9 @@
     gap: GRID_GAP,
   };
 
-  // DOM cell lookup indexed by canonical index (r * 10 + c)
   let cellEls = new Array(Engine.TOTAL_CELLS);
   let highlightedIndices = [];
 
-  // Active pointer drag state
   let drag = {
     active: false,
     pointerId: null,
@@ -106,7 +161,7 @@
     startY: 0,
     currX: 0,
     currY: 0,
-    selection: null, // { cr1, cc1, cr2, cc2, sum, count }
+    selection: null,
     wasExactTen: false,
   };
 
@@ -114,22 +169,11 @@
     return Math.max(min, Math.min(max, v));
   }
 
-  function haptic(ms) {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      try {
-        navigator.vibrate(ms);
-      } catch {
-        // ignore unsupported browsers
-      }
-    }
-  }
-
   function computeLayout() {
     const rect = ui.boardStage.getBoundingClientRect();
     const availW = Math.max(200, rect.width - 16);
     const availH = Math.max(200, rect.height - 16);
 
-    // Choose orientation that maximizes square apple cell size
     const portraitCell = Math.min(
       (availW - (Engine.CANONICAL_COLS - 1) * GRID_GAP) / Engine.CANONICAL_COLS,
       (availH - (Engine.CANONICAL_ROWS - 1) * GRID_GAP) / Engine.CANONICAL_ROWS
@@ -196,8 +240,13 @@
     state.validMoves = state.analyzer.scanValidMoves().count;
     state.score = 0;
     state.maxClear = 0;
+    state.combo = 0;
+    state.maxCombo = 1;
+    state.lastClearTs = 0;
     state.timeLeft = GAME_DURATION;
+    state.lastUrgentSec = 11;
 
+    FX.clear();
     clearDragVisuals();
     computeLayout();
     renderBoardDOM();
@@ -205,17 +254,20 @@
   }
 
   function startGame(seedInput = '') {
+    Audio.unlock();
     initBoard(seedInput);
     state.mode = 'playing';
     state.lastTickTs = performance.now();
     ui.startOverlay.hidden = true;
     ui.gameoverOverlay.hidden = true;
+    Audio.playStart();
   }
 
   function endGame(reason) {
     if (state.mode === 'gameover') return;
     state.mode = 'gameover';
     clearDragVisuals();
+    Audio.playGameOver(reason);
 
     const isNewBest = state.score > meta.bestScore;
     if (isNewBest) {
@@ -239,13 +291,13 @@
     ui.newBestPill.hidden = !isNewBest;
     ui.finalSeed.textContent = `SEED #${state.seed}`;
     ui.finalRate.textContent = `${Math.round((state.score / Engine.TOTAL_CELLS) * 100)}%`;
-    ui.finalTime.textContent = `${state.timeLeft.toFixed(1)}s`;
+    ui.finalCombo.textContent = `x${state.maxCombo}`;
     ui.finalMaxClear.textContent = `${state.maxClear}개`;
 
     ui.gameoverOverlay.hidden = false;
   }
 
-  function updateHud() {
+  function updateHud(nowTs = performance.now()) {
     ui.hudScore.textContent = String(state.score);
     const t = Math.max(0, state.timeLeft);
     ui.hudTime.textContent = t.toFixed(1);
@@ -257,6 +309,14 @@
     ui.hudMoves.textContent = `조합 ${state.validMoves}`;
     ui.hudMoves.classList.toggle('is-low', state.validMoves > 0 && state.validMoves <= 5);
     ui.hudSeed.textContent = `#${state.seed}`;
+
+    const comboAlive = state.combo >= 2 && state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= COMBO_WINDOW_MS;
+    if (comboAlive) {
+      ui.hudCombo.hidden = false;
+      ui.hudCombo.textContent = `x${state.combo}`;
+    } else {
+      ui.hudCombo.hidden = true;
+    }
   }
 
   // O(1) 62% Inner Core Selection Math
@@ -353,7 +413,7 @@
     const isOver = sel.sum > Engine.TARGET_SUM;
 
     if (isMatch && !drag.wasExactTen) {
-      haptic(8);
+      Audio.playSnapTen();
     }
     drag.wasExactTen = isMatch;
 
@@ -375,7 +435,6 @@
       }
     }
 
-    // Floating sum badge positioned above drag box so thumb never hides it
     ui.sumBadge.hidden = false;
     ui.sumBadge.classList.toggle('is-match', isMatch);
     ui.sumBadge.classList.toggle('is-over', isOver);
@@ -397,34 +456,66 @@
       return;
     }
 
-    let cleared = 0;
+    const popItems = [];
+    let minL = Infinity;
+    let minT = Infinity;
+    let maxR = -Infinity;
+    let maxB = -Infinity;
+
     for (let r = sel.cr1; r <= sel.cr2; r++) {
       const rowOffset = r * Engine.CANONICAL_COLS;
       for (let c = sel.cc1; c <= sel.cc2; c++) {
         const idx = rowOffset + c;
-        if (state.board[idx] > 0) {
-          state.board[idx] = 0;
-          cleared += 1;
+        const val = state.board[idx];
+        if (val > 0) {
           const el = cellEls[idx];
           if (el) {
+            const br = el.getBoundingClientRect();
+            popItems.push({
+              x: br.left + br.width * 0.5,
+              y: br.top + br.height * 0.5,
+              size: br.width,
+              value: val,
+            });
+            if (br.left < minL) minL = br.left;
+            if (br.top < minT) minT = br.top;
+            if (br.right > maxR) maxR = br.right;
+            if (br.bottom > maxB) maxB = br.bottom;
+
             el.classList.remove('is-selected', 'is-match', 'is-over');
             el.classList.add('is-empty');
           }
+          state.board[idx] = 0;
         }
       }
     }
 
     clearDragVisuals();
 
+    const cleared = popItems.length;
     if (cleared > 0) {
+      const now = performance.now();
+      if (state.lastClearTs > 0 && now - state.lastClearTs <= COMBO_WINDOW_MS) {
+        state.combo += 1;
+      } else {
+        state.combo = 1;
+      }
+      state.lastClearTs = now;
+      if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+
       state.score += cleared;
       if (cleared > state.maxClear) state.maxClear = cleared;
-      haptic(cleared >= 3 ? [12, 18, 14] : 12);
+
+      Audio.playClear(state.combo, cleared);
+      const bounds = Number.isFinite(minL)
+        ? { left: minL, top: minT, right: maxR, bottom: maxB }
+        : null;
+      FX.spawnClearBurst(popItems, bounds, cleared, state.combo, meta.theme);
 
       state.analyzer.rebuild();
       const scan = state.analyzer.scanValidMoves();
       state.validMoves = scan.count;
-      updateHud();
+      updateHud(now);
 
       if (state.score >= Engine.TOTAL_CELLS) {
         endGame('perfect');
@@ -434,8 +525,9 @@
     }
   }
 
-  // Pointer event wiring on board stage
+  // Pointer event wiring
   ui.boardStage.addEventListener('pointerdown', (e) => {
+    Audio.unlock();
     if (state.mode !== 'playing') return;
     if (drag.active) return;
 
@@ -479,7 +571,7 @@
     }
   });
 
-  // Responsive resize / orientation transpose without losing live game state
+  // Responsive resize / orientation transpose
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);
@@ -495,11 +587,21 @@
     }, 60);
   });
 
-  // Buttons
+  // Controls
   ui.startBtn.addEventListener('click', () => startGame(urlSeed));
   ui.restartBtn.addEventListener('click', () => startGame(''));
   ui.retryNewBtn.addEventListener('click', () => startGame(''));
   ui.retrySameBtn.addEventListener('click', () => startGame(state.seed));
+  ui.themeBtn.addEventListener('click', cycleTheme);
+  ui.muteBtn.addEventListener('click', toggleMute);
+  ui.titleMuteBtn.addEventListener('click', toggleMute);
+
+  ui.themeChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Audio.unlock();
+      applyTheme(chip.dataset.themeChoice);
+    });
+  });
 
   // Main Timer Loop
   function tick(now) {
@@ -507,7 +609,14 @@
       const dt = Math.min((now - state.lastTickTs) / 1000, 0.15);
       state.lastTickTs = now;
       state.timeLeft = Math.max(0, state.timeLeft - dt);
-      updateHud();
+
+      const secCeil = Math.ceil(state.timeLeft);
+      if (secCeil > 0 && secCeil <= 10 && secCeil < state.lastUrgentSec) {
+        state.lastUrgentSec = secCeil;
+        Audio.playCountdownTick(secCeil);
+      }
+
+      updateHud(now);
 
       if (state.timeLeft <= 0) {
         endGame('time');
@@ -518,7 +627,9 @@
     requestAnimationFrame(tick);
   }
 
-  // Init preview board behind title overlay
+  // Init
+  applyTheme(meta.theme);
+  syncMuteUI();
   ui.bestScore.textContent = String(meta.bestScore);
   if (urlSeed) {
     ui.seedBanner.textContent = `지정 시드 #${urlSeed} 보드로 시작합니다`;

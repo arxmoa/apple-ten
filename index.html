@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="cream">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -24,12 +24,15 @@
           <strong id="hud-time" class="time-value">120.0</strong>
           <div class="meta-pills">
             <span id="hud-moves" class="meta-pill">조합 0</span>
+            <span id="hud-combo" class="meta-pill is-combo" hidden>x2</span>
             <span id="hud-seed" class="meta-pill is-muted">#------</span>
           </div>
         </div>
 
         <div class="hud-actions">
-          <button id="restart-btn" class="hud-btn" type="button" aria-label="새 보드로 다시 시작">재시작</button>
+          <button id="theme-btn" class="hud-btn" type="button" aria-label="테마 전환" title="테마 전환">크림</button>
+          <button id="mute-btn" class="hud-btn" type="button" aria-label="사운드 전환" title="사운드 전환">SFX</button>
+          <button id="restart-btn" class="hud-btn" type="button" aria-label="새 보드로 다시 시작" title="새 판">새판</button>
         </div>
       </div>
 
@@ -45,16 +48,17 @@
     </main>
   </div>
 
-  <!-- Fixed Selection Box & Anti-Occlusion Sum Badge -->
+  <!-- Fixed Selection Box, Anti-Occlusion Sum Badge & Physics Pop FX Canvas -->
   <div id="drag-box" class="drag-box" hidden aria-hidden="true"></div>
   <div id="sum-badge" class="sum-badge" hidden aria-hidden="true">0</div>
+  <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
 
   <!-- Start Overlay -->
   <div id="start-overlay" class="overlay">
     <div class="card">
-      <div class="eyebrow">MAKE 10 // STAGE 1 CORE</div>
+      <div class="eyebrow">MAKE 10 // STAGE 2 JUICE</div>
       <h1 class="title">APPLE <span>TEN</span></h1>
-      <p class="subtitle">드래그한 사과의 합이 <strong>정확히 10</strong>이면 제거됩니다.</p>
+      <p class="subtitle">드래그한 사과의 합이 <strong>정확히 10</strong>이면 톡 터집니다.</p>
 
       <div id="seed-banner" class="seed-banner" hidden></div>
 
@@ -71,8 +75,18 @@
 
       <button id="start-btn" class="cta-btn" type="button">PLAY</button>
 
+      <div class="theme-picker" role="group" aria-label="테마 선택">
+        <button type="button" class="theme-chip" data-theme-choice="cream">크림 페이퍼</button>
+        <button type="button" class="theme-chip" data-theme-choice="slate">딥 슬레이트</button>
+        <button type="button" class="theme-chip" data-theme-choice="focus">고대비 집중</button>
+      </div>
+
+      <div class="quick-row">
+        <button id="title-mute-btn" class="pill-btn" type="button">사운드: ON</button>
+      </div>
+
       <div class="tips">
-        <span>빈칸을 가로질러 멀리 있는 사과도 묶을 수 있어요</span>
+        <span>3초 이내 연속 제거 시 음계가 올라가는 템포 콤보 발동</span>
         <span>모바일 세로(10×17) · PC 가로(17×10) 시드 100% 호환</span>
       </div>
     </div>
@@ -97,8 +111,8 @@
           <strong id="final-rate">0%</strong>
         </div>
         <div class="stat-box">
-          <span class="stat-label">TIME LEFT</span>
-          <strong id="final-time">0.0s</strong>
+          <span class="stat-label">MAX COMBO</span>
+          <strong id="final-combo">x1</strong>
         </div>
         <div class="stat-box">
           <span class="stat-label">MAX CLEAR</span>
@@ -111,6 +125,8 @@
     </div>
   </div>
 
+  <script src="./audio.js" defer></script>
+  <script src="./fx.js" defer></script>
   <script src="./engine.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
