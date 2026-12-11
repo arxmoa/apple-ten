@@ -25,7 +25,7 @@
     },
     rush: {
       label: '러쉬',
-      subtitle: '짧은 시간으로 시작해 <strong>다중 제거·황금 사과·5콤보 피버</strong>로 끝까지 버티세요!',
+      subtitle: '<strong>다중 제거·황금 사과 리스폰·4콤보 피버(2x)</strong>로 끝까지 몰아치세요!',
     },
     versus: {
       label: '대결',
@@ -471,7 +471,7 @@
       ui.diffNote.innerHTML = '데일리 모드는 전원 동일 조건(<strong>10×17 · 노멀 120초</strong>)으로 고정됩니다';
     } else if (isRush) {
       const hardTxt = effectiveDiff === 'hard' ? ' · <strong>합계숨김/-2초</strong>' : '';
-      ui.diffNote.innerHTML = `3개+1.5s·4개+3s·5개+5s · 황금(${rushCfg.goldenCount})+4s · 5콤보 피버 · 셔플 1회${hardTxt}`;
+      ui.diffNote.innerHTML = `3·4·5개 +2/+4/+6s · 2개 3콤보+0.5s · 황금+5s/리스폰 · 4콤보 피버(2x/+1s) · 셔플(-5s)${hardTxt}`;
     } else if (isVersus) {
       if (hasFriendGhost) {
         ui.diffNote.innerHTML = '친구 고스트와 <strong>동일 보드 실시간 레이스</strong>를 진행합니다';
@@ -581,12 +581,20 @@
     // Rush Arcade state
     goldenMask: null,
     goldenLeft: 0,
-    goldenBonusSec: 4.0,
+    goldenBonusSec: 5.0,
+    goldenBonusPts: 5,
+    goldenRng: null,
+    rushComboWindowMs: 4000,
+    feverCombo: 4,
+    feverCharge: 0,
     feverTime: 0,
     feverDuration: 7.0,
+    feverExtendSec: 1.0,
+    feverMaxDuration: 10.0,
     feverTimeScale: 0.5,
     feverCount: 0,
     shuffleLeft: 0,
+    shuffleCostSec: 5.0,
     shuffleRng: null,
 
     // Recorder & Rival state
@@ -634,6 +642,19 @@
     const m = Math.floor(total / 60);
     const s = total % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function getActiveComboWindowMs() {
+    return state.gameMode === 'rush' ? state.rushComboWindowMs : COMBO_WINDOW_MS;
+  }
+
+  function countGoldenLeft() {
+    if (!state.goldenMask) return 0;
+    let c = 0;
+    for (let i = 0; i < state.totalCells; i++) {
+      if (state.board[i] > 0 && state.goldenMask[i] === 1) c += 1;
+    }
+    return c;
   }
 
   function computeLayout() {
@@ -843,6 +864,11 @@
     if (state.phase !== 'playing' || state.gameMode !== 'rush' || state.shuffleLeft <= 0) return;
     Audio.unlock();
 
+    if (state.timeLeft <= state.shuffleCostSec) {
+      showToast(`남은 시간이 ${state.shuffleCostSec}초 이하라 셔플할 수 없어요.`);
+      return;
+    }
+
     const res = Engine.shuffleAliveBoard(
       state.board,
       state.rows,
@@ -856,13 +882,28 @@
     }
 
     state.shuffleLeft = 0;
+    state.timeLeft = Math.max(0.1, state.timeLeft - state.shuffleCostSec);
+    if (state.timeLeft <= 10) {
+      state.lastUrgentSec = Math.ceil(state.timeLeft) + 1;
+    }
+    state.goldenLeft = countGoldenLeft();
     state.analyzer.rebuild();
     state.validMoves = state.analyzer.scanValidMoves().count;
+
     clearDragVisuals();
     renderBoardDOM();
     Audio.playShuffle();
-    FX.spawnBanner('SHUFFLE!', '#f59e0b', meta.theme);
-    showToast(`남은 사과를 셔플했어요! (가능 조합 ${state.validMoves}개)`);
+    FX.spawnBanner(`SHUFFLE (-${state.shuffleCostSec}s)`, '#f59e0b', meta.theme);
+
+    clearTimeout(penaltyAnimTimer);
+    ui.hudTime.classList.remove('is-penalty-flash');
+    void ui.hudTime.offsetWidth;
+    ui.hudTime.classList.add('is-penalty-flash');
+    penaltyAnimTimer = setTimeout(() => {
+      ui.hudTime.classList.remove('is-penalty-flash');
+    }, 320);
+
+    showToast(`남은 사과를 셔플했어요! (-${state.shuffleCostSec}초 · 가능 조합 ${state.validMoves}개)`);
     updateHud();
 
     if (state.validMoves === 0) {
@@ -876,6 +917,7 @@
 
     state.timeLeft = Math.max(0, state.timeLeft - sec);
     state.combo = 0;
+    state.feverCharge = 0;
     Audio.playMiss();
     FX.spawnPenalty(cx, cy, wrongSum, sec, meta.theme);
 
@@ -957,21 +999,26 @@
     ui.hudTime.classList.toggle('is-fever', inFever);
 
     if (inFever) {
-      ui.rushFeverPill.textContent = `FEVER ${state.feverTime.toFixed(1)}s · 0.5x`;
-      ui.rushFeverFill.style.width = `${clamp((state.feverTime / state.feverDuration) * 100, 0, 100)}%`;
+      ui.rushFeverPill.textContent = `FEVER ${state.feverTime.toFixed(1)}s · 2x`;
+      ui.rushFeverFill.style.width = `${clamp((state.feverTime / state.feverMaxDuration) * 100, 0, 100)}%`;
     } else {
-      const comboAlive = state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= COMBO_WINDOW_MS;
-      const charge = comboAlive ? (state.combo % 5) : 0;
-      ui.rushFeverPill.textContent = `피버 ${charge}/5`;
-      ui.rushFeverFill.style.width = `${(charge / 5) * 100}%`;
+      const comboAlive = state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= state.rushComboWindowMs;
+      const charge = comboAlive ? state.feverCharge : 0;
+      ui.rushFeverPill.textContent = `피버 ${charge}/${state.feverCombo}`;
+      ui.rushFeverFill.style.width = `${(charge / state.feverCombo) * 100}%`;
     }
 
     ui.rushCleared.textContent = `사과 ${state.clearedApples}/${state.totalCells} · 황금 ${state.goldenLeft}`;
 
-    if (state.shuffleLeft > 0) {
+    const canAfford = state.timeLeft > state.shuffleCostSec;
+    if (state.shuffleLeft > 0 && canAfford) {
       ui.shuffleBtn.disabled = false;
-      ui.shuffleBtn.textContent = `셔플 ${state.shuffleLeft}`;
+      ui.shuffleBtn.textContent = `셔플 (-${state.shuffleCostSec}s)`;
       ui.shuffleBtn.classList.toggle('is-urgent', state.validMoves <= 5);
+    } else if (state.shuffleLeft > 0) {
+      ui.shuffleBtn.disabled = true;
+      ui.shuffleBtn.textContent = '시간 부족';
+      ui.shuffleBtn.classList.remove('is-urgent');
     } else {
       ui.shuffleBtn.disabled = true;
       ui.shuffleBtn.textContent = '셔플 완료';
@@ -1030,7 +1077,6 @@
     state.missedMoves = [];
     state.reviewIdx = 0;
 
-    // Rush Arcade setup
     if (isRush) {
       state.goldenMask = Engine.createGoldenMask(
         created.seed,
@@ -1039,17 +1085,27 @@
         created.rows,
         created.cols
       );
-      state.goldenLeft = rushCfg.goldenCount;
+      state.goldenLeft = countGoldenLeft();
       state.goldenBonusSec = rushCfg.goldenBonusSec;
+      state.goldenBonusPts = rushCfg.goldenBonusPts;
+      state.goldenRng = Engine.createRng(`goldrespawn:${created.seed}:${created.scale}:${created.difficulty}`);
+      state.rushComboWindowMs = rushCfg.comboWindowMs;
+      state.feverCombo = rushCfg.feverCombo;
+      state.feverCharge = 0;
       state.feverTime = 0;
       state.feverDuration = rushCfg.feverDuration;
+      state.feverExtendSec = rushCfg.feverExtendSec;
+      state.feverMaxDuration = rushCfg.feverMaxDuration;
       state.feverTimeScale = rushCfg.feverTimeScale;
       state.feverCount = 0;
       state.shuffleLeft = 1;
+      state.shuffleCostSec = rushCfg.shuffleCostSec;
       state.shuffleRng = Engine.createRng(`shuffle:${created.seed}:${created.scale}:${created.difficulty}`);
     } else {
       state.goldenMask = null;
       state.goldenLeft = 0;
+      state.goldenRng = null;
+      state.feverCharge = 0;
       state.feverTime = 0;
       state.feverCount = 0;
       state.shuffleLeft = 0;
@@ -1368,7 +1424,8 @@
     ui.hudMoves.textContent = `조합 ${state.validMoves}`;
     ui.hudMoves.classList.toggle('is-low', state.validMoves > 0 && state.validMoves <= 5);
 
-    const comboAlive = state.combo >= 2 && state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= COMBO_WINDOW_MS;
+    const winMs = getActiveComboWindowMs();
+    const comboAlive = state.combo >= 2 && state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= winMs;
     if (comboAlive) {
       ui.hudCombo.hidden = false;
       ui.hudCombo.textContent = `x${state.combo}`;
@@ -1635,10 +1692,13 @@
       }
 
       const now = performance.now();
-      if (state.lastClearTs > 0 && now - state.lastClearTs <= COMBO_WINDOW_MS) {
+      const winMs = getActiveComboWindowMs();
+      const keptCombo = state.lastClearTs > 0 && now - state.lastClearTs <= winMs;
+      if (keptCombo) {
         state.combo += 1;
       } else {
         state.combo = 1;
+        state.feverCharge = 0;
       }
       state.lastClearTs = now;
       if (state.combo > state.maxCombo) state.maxCombo = state.combo;
@@ -1653,23 +1713,55 @@
       const cx = bounds ? (bounds.left + bounds.right) * 0.5 : window.innerWidth * 0.5;
       const cy = bounds ? (bounds.top + bounds.bottom) * 0.5 : window.innerHeight * 0.5;
 
-      // Rush Arcade Rules: Multi-clear time extension, Golden Apples, 5-Combo Fever
+      // Tuned Rush Arcade Rules:
+      // - 3/4/5+ apples: +2s/+4s/+6s; 2 apples at 3+ combo: +0.5s
+      // - Golden apples: +5s & +5pts + random respawn on alive cell
+      // - 4-combo (4s window): Fever 7s (0.5x timer, 2x score, +1s extend per clear up to 10s)
       if (state.gameMode === 'rush') {
-        const multiSec = cleared >= 5 ? 5.0 : (cleared === 4 ? 3.0 : (cleared === 3 ? 1.5 : 0));
+        let multiSec = 0;
+        if (cleared >= 5) multiSec = 6.0;
+        else if (cleared === 4) multiSec = 4.0;
+        else if (cleared === 3) multiSec = 2.0;
+        else if (cleared === 2 && state.combo >= 3) multiSec = 0.5;
+
         const goldSec = goldenCleared * state.goldenBonusSec;
         const totalBonusSec = multiSec + goldSec;
 
         if (goldenCleared > 0) {
-          state.goldenLeft = Math.max(0, state.goldenLeft - goldenCleared);
-          bonusPts += goldenCleared * 2;
+          bonusPts += goldenCleared * state.goldenBonusPts;
+          for (let g = 0; g < goldenCleared; g++) {
+            const newIdx = Engine.respawnGoldenApple(
+              state.board,
+              state.goldenMask,
+              state.rows,
+              state.cols,
+              state.goldenRng
+            );
+            if (newIdx >= 0 && cellEls[newIdx]) {
+              cellEls[newIdx].classList.add('is-golden');
+            }
+          }
+          state.goldenLeft = countGoldenLeft();
         }
+
         if (state.feverTime > 0) {
-          bonusPts += 1;
+          // 2x base apple score & +1s Fever extension on every clear during Fever
+          bonusPts += cleared;
+          state.feverTime = Math.min(state.feverMaxDuration, state.feverTime + state.feverExtendSec);
+        } else {
+          state.feverCharge += 1;
+          if (state.feverCharge >= state.feverCombo) {
+            state.feverTime = state.feverDuration;
+            state.feverCharge = 0;
+            state.feverCount += 1;
+            bonusPts += cleared; // 2x kicks in immediately on trigger
+            Audio.playFeverStart();
+            FX.spawnBanner('FEVER TIME! 2x', '#f59e0b', meta.theme);
+          }
         }
 
         if (totalBonusSec > 0) {
           state.timeLeft = Math.min(state.maxTime, state.timeLeft + totalBonusSec);
-          // Re-arm urgent countdown tick when time climbs back up
           if (state.timeLeft > 10) state.lastUrgentSec = 11;
           else state.lastUrgentSec = Math.ceil(state.timeLeft) + 1;
 
@@ -1684,13 +1776,6 @@
             goldenCleared > 0,
             meta.theme
           );
-        }
-
-        if (state.combo >= 5 && state.combo % 5 === 0) {
-          state.feverTime = state.feverDuration;
-          state.feverCount += 1;
-          Audio.playFeverStart();
-          FX.spawnBanner('FEVER TIME! 0.5x', '#f59e0b', meta.theme);
         }
       }
 
@@ -1714,8 +1799,8 @@
       if (state.clearedApples >= state.totalCells) {
         endGame('perfect');
       } else if (state.validMoves === 0) {
-        if (state.gameMode === 'rush' && state.shuffleLeft > 0) {
-          showToast('남은 조합 없음! 상단 셔플 버튼으로 판을 뒤집으세요!', 2800);
+        if (state.gameMode === 'rush' && state.shuffleLeft > 0 && state.timeLeft > state.shuffleCostSec) {
+          showToast(`남은 조합 없음! 상단 셔플(-${state.shuffleCostSec}s)로 판을 뒤집으세요!`, 2800);
         } else {
           endGame('deadlock');
         }
@@ -2285,8 +2370,15 @@
           Audio.playCountdownTick(secCeil);
         }
         updateHud(now);
+
         if (state.timeLeft <= 0) {
           endGame('time');
+        } else if (
+          state.gameMode === 'rush' &&
+          state.validMoves === 0 &&
+          (state.shuffleLeft <= 0 || state.timeLeft <= state.shuffleCostSec)
+        ) {
+          endGame('deadlock');
         }
       } else {
         updateHud(now);
