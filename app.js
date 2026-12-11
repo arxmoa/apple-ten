@@ -23,6 +23,10 @@
       label: '클래식',
       subtitle: '제한 시간 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.',
     },
+    rush: {
+      label: '러쉬',
+      subtitle: '짧은 시간으로 시작해 <strong>다중 제거·황금 사과·5콤보 피버</strong>로 끝까지 버티세요!',
+    },
     versus: {
       label: '대결',
       subtitle: '상대와 <strong>완전히 같은 보드</strong>에서 실시간으로 점수 경쟁을 펼칩니다.',
@@ -48,6 +52,11 @@
     hudTarget: document.getElementById('hud-target'),
     timeTrack: document.getElementById('time-track'),
     timeFill: document.getElementById('time-fill'),
+    rushBar: document.getElementById('rush-bar'),
+    rushFeverPill: document.getElementById('rush-fever-pill'),
+    rushCleared: document.getElementById('rush-cleared'),
+    rushFeverFill: document.getElementById('rush-fever-fill'),
+    shuffleBtn: document.getElementById('shuffle-btn'),
     versusBar: document.getElementById('versus-bar'),
     versusMe: document.getElementById('versus-me'),
     versusDelta: document.getElementById('versus-delta'),
@@ -135,6 +144,7 @@
     statBestMini: document.getElementById('stat-best-mini'),
     statBestCompact: document.getElementById('stat-best-compact'),
     statBestClassic: document.getElementById('stat-best-classic'),
+    statBestRush: document.getElementById('stat-best-rush'),
     statVersusRecord: document.getElementById('stat-versus-record'),
     statBestDaily: document.getElementById('stat-best-daily'),
     statTotalGames: document.getElementById('stat-total-games'),
@@ -148,7 +158,7 @@
   let meta = loadMeta();
   let activeChallenge = parseChallengeParams();
   let selectedMode = activeChallenge.hasChallenge
-    ? (activeChallenge.ghostMoves ? 'versus' : 'classic')
+    ? (activeChallenge.mode === 'rush' ? 'rush' : (activeChallenge.ghostMoves ? 'versus' : 'classic'))
     : meta.lastMode;
   let selectedScale = activeChallenge.hasChallenge ? activeChallenge.scale : meta.scale;
   let selectedDifficulty = activeChallenge.hasChallenge ? activeChallenge.difficulty : meta.difficulty;
@@ -157,19 +167,22 @@
   let clearHistoryTimer = null;
   let toastTimer = null;
   let penaltyAnimTimer = null;
+  let bonusFlashTimer = null;
   let pipPulseTimer = null;
 
   Audio.setMuted(meta.muted);
 
   function loadMeta() {
     const today = Engine.getKstDateString();
+    const scaleDiffZero = {
+      mini_easy: 0, mini_normal: 0, mini_hard: 0,
+      compact_easy: 0, compact_normal: 0, compact_hard: 0,
+      classic_easy: 0, classic_normal: 0, classic_hard: 0,
+    };
     const defaults = {
       bestScore: 0,
-      bestByScaleDiff: {
-        mini_easy: 0, mini_normal: 0, mini_hard: 0,
-        compact_easy: 0, compact_normal: 0, compact_hard: 0,
-        classic_easy: 0, classic_normal: 0, classic_hard: 0,
-      },
+      bestByScaleDiff: Object.assign({}, scaleDiffZero),
+      bestByRushScaleDiff: Object.assign({}, scaleDiffZero),
       bestByMode: {
         dailyAllTime: 0,
         zen: 0,
@@ -192,12 +205,12 @@
       if (!raw) return defaults;
       const p = JSON.parse(raw);
       const validTheme = THEMES.some((t) => t.id === p.theme) ? p.theme : 'cream';
-      const validMode = ['classic', 'versus', 'daily', 'zen'].includes(p.lastMode) ? p.lastMode : 'classic';
+      const validMode = ['classic', 'rush', 'versus', 'daily', 'zen'].includes(p.lastMode) ? p.lastMode : 'classic';
       const validScale = Engine.normalizeScale(p.scale);
       const validDiff = Engine.normalizeDifficulty(p.difficulty);
       const validTier = Rival.normalizeTier(p.rivalTier);
 
-      const bsd = Object.assign({}, defaults.bestByScaleDiff, p.bestByScaleDiff || {});
+      const bsd = Object.assign({}, scaleDiffZero, p.bestByScaleDiff || {});
       bsd.classic_easy = Math.max(bsd.classic_easy, Number(p.bestByMode && p.bestByMode.classicEasy) || 0);
       bsd.classic_normal = Math.max(
         bsd.classic_normal,
@@ -207,12 +220,14 @@
       );
       bsd.classic_hard = Math.max(bsd.classic_hard, Number(p.bestByMode && p.bestByMode.classicHard) || 0);
 
+      const rushBsd = Object.assign({}, scaleDiffZero, p.bestByRushScaleDiff || {});
       const vr = p.versusRecord && typeof p.versusRecord === 'object' ? p.versusRecord : {};
       const dailyObj = p.dailyBest && typeof p.dailyBest === 'object' ? p.dailyBest : { date: today, score: 0 };
 
       return {
         bestScore: bsd.classic_normal,
         bestByScaleDiff: bsd,
+        bestByRushScaleDiff: rushBsd,
         bestByMode: {
           dailyAllTime: Number(p.bestByMode && p.bestByMode.dailyAllTime) || 0,
           zen: Number(p.bestByMode && p.bestByMode.zen) || 0,
@@ -264,6 +279,14 @@
     return meta.bestByScaleDiff[getScaleDiffKey(scaleId, diffId)] || 0;
   }
 
+  function getRushBest(scaleId, diffId) {
+    return meta.bestByRushScaleDiff[getScaleDiffKey(scaleId, diffId)] || 0;
+  }
+
+  function getRushOverallBest() {
+    return Math.max(0, ...Object.values(meta.bestByRushScaleDiff || {}));
+  }
+
   function getScaleOverallBest(scaleId) {
     const s = Engine.normalizeScale(scaleId);
     return Math.max(
@@ -289,6 +312,7 @@
       let rawSeed = Engine.sanitizeSeed(params.get('seed'));
       let diffParam = params.get('diff');
       const scaleParam = params.get('scale');
+      const modeParam = (params.get('mode') || '').toLowerCase();
       const ghostParam = params.get('ghost') || '';
 
       if (!diffParam && /^[ENH]-/.test(rawSeed)) {
@@ -301,12 +325,14 @@
       const scaleCfg = Engine.getScaleConfig(scale);
       const rawTarget = Number(params.get('target'));
       const targetScore = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.floor(rawTarget) : 0;
-      const ghostMoves = rawSeed && ghostParam
+      const mode = modeParam === 'rush' ? 'rush' : 'classic';
+      const ghostMoves = rawSeed && ghostParam && mode !== 'rush'
         ? Rival.decodeGhost(ghostParam, scaleCfg.rows, scaleCfg.cols)
         : null;
 
       return {
         hasChallenge: Boolean(rawSeed),
+        mode,
         seed: rawSeed,
         difficulty,
         scale,
@@ -317,6 +343,7 @@
     } catch {
       return {
         hasChallenge: false,
+        mode: 'classic',
         seed: '',
         difficulty: 'normal',
         scale: 'classic',
@@ -327,17 +354,18 @@
     }
   }
 
-  function buildChallengeUrl(seed, difficulty, scale, score = 0, ghostEncoded = '') {
+  function buildChallengeUrl(seed, difficulty, scale, score = 0, ghostEncoded = '', mode = 'classic') {
     const cleanSeed = Engine.sanitizeSeed(seed) || Engine.generateSeed();
     const cleanDiff = Engine.normalizeDifficulty(difficulty);
     const cleanScale = Engine.normalizeScale(scale);
     const base = `${window.location.origin}${window.location.pathname}`;
     const params = new URLSearchParams();
     params.set('seed', cleanSeed);
+    if (mode === 'rush') params.set('mode', 'rush');
     if (cleanScale !== 'classic') params.set('scale', cleanScale);
     if (cleanDiff !== 'normal') params.set('diff', cleanDiff);
     if (score > 0) params.set('target', String(Math.floor(score)));
-    if (ghostEncoded && ghostEncoded.length <= 1200) {
+    if (mode !== 'rush' && ghostEncoded && ghostEncoded.length <= 1200) {
       params.set('ghost', ghostEncoded);
     }
     return `${base}?${params.toString()}`;
@@ -398,10 +426,12 @@
     const modeInfo = MODE_META[selectedMode] || MODE_META.classic;
     const isDaily = selectedMode === 'daily';
     const isVersus = selectedMode === 'versus';
+    const isRush = selectedMode === 'rush';
     const effectiveScale = isDaily ? 'classic' : selectedScale;
     const effectiveDiff = isDaily ? 'normal' : selectedDifficulty;
     const scaleCfg = Engine.getScaleConfig(effectiveScale);
     const diffCfg = Engine.getDifficultyConfig(effectiveDiff);
+    const rushCfg = Engine.getRushConfig(effectiveScale, effectiveDiff);
     const selfGhost = getSavedSelfGhost(effectiveScale, effectiveDiff);
 
     ui.modeTabs.forEach((tab) => {
@@ -410,7 +440,6 @@
       tab.setAttribute('aria-selected', String(isAct));
     });
 
-    // Rival picker only in Versus mode (unless an incoming Friend Ghost challenge overrides)
     const hasFriendGhost = activeChallenge.hasChallenge && Boolean(activeChallenge.ghostMoves);
     ui.rivalPicker.hidden = !isVersus || hasFriendGhost;
     ui.rivalChips.forEach((chip) => {
@@ -432,13 +461,17 @@
       chip.classList.toggle('is-active', chip.dataset.diff === effectiveDiff);
     });
 
-    ui.diffTimeEasy.textContent = `${scaleCfg.durations.easy}초`;
-    ui.diffTimeNormal.textContent = `${scaleCfg.durations.normal}초`;
-    ui.diffTimeHard.textContent = `${scaleCfg.durations.hard}초·암산`;
+    const durMap = isRush ? scaleCfg.rushDurations : scaleCfg.durations;
+    ui.diffTimeEasy.textContent = `${durMap.easy}초`;
+    ui.diffTimeNormal.textContent = `${durMap.normal}초`;
+    ui.diffTimeHard.textContent = `${durMap.hard}초·암산`;
 
     ui.modeSubtitle.innerHTML = modeInfo.subtitle;
     if (isDaily) {
       ui.diffNote.innerHTML = '데일리 모드는 전원 동일 조건(<strong>10×17 · 노멀 120초</strong>)으로 고정됩니다';
+    } else if (isRush) {
+      const hardTxt = effectiveDiff === 'hard' ? ' · <strong>합계숨김/-2초</strong>' : '';
+      ui.diffNote.innerHTML = `3개+1.5s·4개+3s·5개+5s · 황금(${rushCfg.goldenCount})+4s · 5콤보 피버 · 셔플 1회${hardTxt}`;
     } else if (isVersus) {
       if (hasFriendGhost) {
         ui.diffNote.innerHTML = '친구 고스트와 <strong>동일 보드 실시간 레이스</strong>를 진행합니다';
@@ -461,6 +494,11 @@
       ui.bestScore.textContent = `${getTodayDailyBest()}/170`;
       ui.secondStatLabel.textContent = 'KST DATE';
       ui.layoutLabel.textContent = today;
+    } else if (isRush) {
+      ui.bestLabel.textContent = `러쉬·${scaleCfg.label} BEST`;
+      ui.bestScore.textContent = `${getRushBest(effectiveScale, effectiveDiff)}점`;
+      ui.secondStatLabel.textContent = 'START TIME';
+      ui.layoutLabel.textContent = `${rushCfg.duration}초 · 황금 ${rushCfg.goldenCount}`;
     } else if (isVersus) {
       const vr = meta.versusRecord;
       ui.bestLabel.textContent = 'VERSUS RECORD';
@@ -479,21 +517,27 @@
       ui.layoutLabel.textContent = formatBoardLayoutLabel(scaleCfg);
     }
 
+    ui.startBtn.classList.toggle('is-rush', isRush && !activeChallenge.hasChallenge);
+
     if (activeChallenge.hasChallenge) {
       const chScale = Engine.getScaleConfig(activeChallenge.scale);
       const chDiff = Engine.getDifficultyConfig(activeChallenge.difficulty);
+      const isRushCh = activeChallenge.mode === 'rush';
       ui.challengeBanner.hidden = false;
       ui.challengeBanner.classList.toggle('is-ghost', hasFriendGhost);
-      ui.challengeTag.textContent = hasFriendGhost ? 'LIVE FRIEND GHOST' : 'CHALLENGE LINK';
+      ui.challengeTag.textContent = hasFriendGhost
+        ? 'LIVE FRIEND GHOST'
+        : (isRushCh ? 'RUSH CHALLENGE' : 'CHALLENGE LINK');
       const targetPart = activeChallenge.targetScore > 0
         ? ` · 목표 ${activeChallenge.targetScore}점`
         : '';
       const ghostSuffix = hasFriendGhost ? ' · 실시간 고스트 동시 대결' : '';
       ui.challengeText.textContent = `#${activeChallenge.seed} · ${chScale.dimsLabel} · ${chDiff.label}${targetPart}${ghostSuffix}`;
-      ui.startBtn.textContent = hasFriendGhost ? '친구 고스트와 대결 시작' : '도전 시작';
+      ui.startBtn.textContent = hasFriendGhost ? '친구 고스트와 대결 시작' : (isRushCh ? '러쉬 도전 시작' : '도전 시작');
     } else {
       ui.challengeBanner.hidden = true;
       if (isDaily) ui.startBtn.textContent = `오늘(${today.slice(5)}) 플레이`;
+      else if (isRush) ui.startBtn.textContent = `RUSH 시작 (${rushCfg.duration}초)`;
       else if (isVersus) ui.startBtn.textContent = '실시간 대결 시작';
       else ui.startBtn.textContent = 'PLAY';
     }
@@ -502,13 +546,14 @@
   // Runtime state
   let state = {
     phase: 'title', // 'title' | 'playing' | 'gameover' | 'review'
-    gameMode: 'classic', // 'classic' | 'versus' | 'daily' | 'zen'
+    gameMode: 'classic', // 'classic' | 'rush' | 'versus' | 'daily' | 'zen'
     scale: 'classic',
     rows: 17,
     cols: 10,
     totalCells: 170,
     difficulty: 'normal',
     duration: 120,
+    maxTime: 120,
     hideSum: false,
     penaltySec: 0,
     dailyDate: '',
@@ -519,6 +564,7 @@
     analyzer: null,
     validMoves: 0,
     score: 0,
+    clearedApples: 0,
     maxClear: 0,
     combo: 0,
     maxCombo: 1,
@@ -532,12 +578,23 @@
     missedMoves: [],
     reviewIdx: 0,
 
+    // Rush Arcade state
+    goldenMask: null,
+    goldenLeft: 0,
+    goldenBonusSec: 4.0,
+    feverTime: 0,
+    feverDuration: 7.0,
+    feverTimeScale: 0.5,
+    feverCount: 0,
+    shuffleLeft: 0,
+    shuffleRng: null,
+
     // Recorder & Rival state
     recorder: null,
     lastRunGhostEncoded: '',
     rival: null,
-    rivalConfig: null, // stored for same-seed rematch
-    leadState: 0, // -1 trailing, 0 tied, 1 leading
+    rivalConfig: null,
+    leadState: 0,
     lastOvertakeSoundTs: 0,
   };
 
@@ -612,7 +669,7 @@
     ui.boardGrid.style.gridTemplateColumns = `repeat(${viewCols}, ${cellSize}px)`;
     ui.boardGrid.style.gridTemplateRows = `repeat(${viewRows}, ${cellSize}px)`;
 
-    if (selectedMode !== 'daily') {
+    if (selectedMode !== 'daily' && selectedMode !== 'rush') {
       const titleScaleCfg = Engine.getScaleConfig(selectedScale);
       ui.layoutLabel.textContent = formatBoardLayoutLabel(titleScaleCfg);
     }
@@ -637,9 +694,10 @@
         const { r, c } = Engine.viewToCanonical(vr, vc, layout.isTransposed);
         const idx = r * state.cols + c;
         const val = state.board[idx];
+        const isGold = val > 0 && state.goldenMask && state.goldenMask[idx] === 1;
 
         const cell = document.createElement('div');
-        cell.className = val === 0 ? 'cell is-empty' : 'cell';
+        cell.className = val === 0 ? 'cell is-empty' : (isGold ? 'cell is-golden' : 'cell');
 
         const body = document.createElement('div');
         body.className = 'apple-body';
@@ -694,6 +752,13 @@
     state.activeHint = null;
     ui.hintBox.hidden = true;
     ui.hintBox.classList.remove('is-review');
+  }
+
+  function clearFeverVisuals() {
+    ui.boardFrame.classList.remove('is-fever');
+    ui.rushBar.classList.remove('is-fever');
+    ui.timeFill.classList.remove('is-fever');
+    ui.hudTime.classList.remove('is-fever');
   }
 
   function clearReviewVisuals() {
@@ -764,6 +829,47 @@
     updateHud();
   }
 
+  function flashTimeBonus() {
+    clearTimeout(bonusFlashTimer);
+    ui.hudTime.classList.remove('is-bonus-flash');
+    void ui.hudTime.offsetWidth;
+    ui.hudTime.classList.add('is-bonus-flash');
+    bonusFlashTimer = setTimeout(() => {
+      ui.hudTime.classList.remove('is-bonus-flash');
+    }, 340);
+  }
+
+  function useRushShuffle() {
+    if (state.phase !== 'playing' || state.gameMode !== 'rush' || state.shuffleLeft <= 0) return;
+    Audio.unlock();
+
+    const res = Engine.shuffleAliveBoard(
+      state.board,
+      state.rows,
+      state.cols,
+      state.shuffleRng,
+      state.goldenMask
+    );
+    if (!res.shuffled) {
+      showToast('셔플할 남은 사과가 부족합니다.');
+      return;
+    }
+
+    state.shuffleLeft = 0;
+    state.analyzer.rebuild();
+    state.validMoves = state.analyzer.scanValidMoves().count;
+    clearDragVisuals();
+    renderBoardDOM();
+    Audio.playShuffle();
+    FX.spawnBanner('SHUFFLE!', '#f59e0b', meta.theme);
+    showToast(`남은 사과를 셔플했어요! (가능 조합 ${state.validMoves}개)`);
+    updateHud();
+
+    if (state.validMoves === 0) {
+      endGame('deadlock');
+    }
+  }
+
   function triggerPenaltyFeedback(cx, cy, wrongSum) {
     const sec = state.penaltySec;
     if (sec <= 0) return;
@@ -820,7 +926,6 @@
     else if (diff < 0) ui.versusDelta.textContent = `${diff} 추격`;
     else ui.versusDelta.textContent = '동점';
 
-    // Responsive tug-of-war bar centered at 50%
     const maxSwing = Math.max(24, Math.round(state.totalCells * 0.25));
     const ratio = clamp(50 + (diff / maxSwing) * 44, 6, 94);
     ui.tugMe.style.width = `${ratio}%`;
@@ -842,6 +947,38 @@
     }
   }
 
+  function updateRushHud(nowTs = performance.now()) {
+    if (state.gameMode !== 'rush') return;
+
+    const inFever = state.feverTime > 0;
+    ui.rushBar.classList.toggle('is-fever', inFever);
+    ui.boardFrame.classList.toggle('is-fever', inFever);
+    ui.timeFill.classList.toggle('is-fever', inFever);
+    ui.hudTime.classList.toggle('is-fever', inFever);
+
+    if (inFever) {
+      ui.rushFeverPill.textContent = `FEVER ${state.feverTime.toFixed(1)}s · 0.5x`;
+      ui.rushFeverFill.style.width = `${clamp((state.feverTime / state.feverDuration) * 100, 0, 100)}%`;
+    } else {
+      const comboAlive = state.lastClearTs > 0 && (nowTs - state.lastClearTs) <= COMBO_WINDOW_MS;
+      const charge = comboAlive ? (state.combo % 5) : 0;
+      ui.rushFeverPill.textContent = `피버 ${charge}/5`;
+      ui.rushFeverFill.style.width = `${(charge / 5) * 100}%`;
+    }
+
+    ui.rushCleared.textContent = `사과 ${state.clearedApples}/${state.totalCells} · 황금 ${state.goldenLeft}`;
+
+    if (state.shuffleLeft > 0) {
+      ui.shuffleBtn.disabled = false;
+      ui.shuffleBtn.textContent = `셔플 ${state.shuffleLeft}`;
+      ui.shuffleBtn.classList.toggle('is-urgent', state.validMoves <= 5);
+    } else {
+      ui.shuffleBtn.disabled = true;
+      ui.shuffleBtn.textContent = '셔플 완료';
+      ui.shuffleBtn.classList.remove('is-urgent');
+    }
+  }
+
   function initBoard(options = {}) {
     const gameMode = options.gameMode || 'classic';
     const scale = gameMode === 'daily'
@@ -852,7 +989,9 @@
       : Engine.normalizeDifficulty(options.difficulty || selectedDifficulty);
 
     const diffCfg = Engine.getDifficultyConfig(difficulty);
-    const duration = Engine.getDurationFor(scale, difficulty);
+    const isRush = gameMode === 'rush';
+    const rushCfg = isRush ? Engine.getRushConfig(scale, difficulty) : null;
+    const duration = isRush ? rushCfg.duration : Engine.getDurationFor(scale, difficulty);
     const today = Engine.getKstDateString();
     const seedToUse = gameMode === 'daily'
       ? Engine.getDailySeed(today)
@@ -866,6 +1005,7 @@
     state.totalCells = created.totalCells;
     state.difficulty = created.difficulty;
     state.duration = duration;
+    state.maxTime = isRush ? rushCfg.maxTime : duration;
     state.hideSum = diffCfg.hideSum;
     state.penaltySec = gameMode === 'zen' ? 0 : diffCfg.penaltySec;
     state.dailyDate = gameMode === 'daily' ? today : '';
@@ -876,6 +1016,7 @@
     state.analyzer = Engine.createAnalyzer(state.board, state.rows, state.cols);
     state.validMoves = state.analyzer.scanValidMoves().count;
     state.score = 0;
+    state.clearedApples = 0;
     state.maxClear = 0;
     state.combo = 0;
     state.maxCombo = 1;
@@ -889,12 +1030,37 @@
     state.missedMoves = [];
     state.reviewIdx = 0;
 
-    state.recorder = gameMode !== 'zen' ? Rival.createRecorder(state.cols) : null;
+    // Rush Arcade setup
+    if (isRush) {
+      state.goldenMask = Engine.createGoldenMask(
+        created.seed,
+        created.difficulty,
+        created.scale,
+        created.rows,
+        created.cols
+      );
+      state.goldenLeft = rushCfg.goldenCount;
+      state.goldenBonusSec = rushCfg.goldenBonusSec;
+      state.feverTime = 0;
+      state.feverDuration = rushCfg.feverDuration;
+      state.feverTimeScale = rushCfg.feverTimeScale;
+      state.feverCount = 0;
+      state.shuffleLeft = 1;
+      state.shuffleRng = Engine.createRng(`shuffle:${created.seed}:${created.scale}:${created.difficulty}`);
+    } else {
+      state.goldenMask = null;
+      state.goldenLeft = 0;
+      state.feverTime = 0;
+      state.feverCount = 0;
+      state.shuffleLeft = 0;
+      state.shuffleRng = null;
+    }
+
+    state.recorder = gameMode !== 'zen' && !isRush ? Rival.createRecorder(state.cols) : null;
     state.lastRunGhostEncoded = '';
     state.leadState = 0;
     state.lastOvertakeSoundTs = 0;
 
-    // Setup Rival Session for Versus Mode
     if (gameMode === 'versus' && options.rivalConfig) {
       state.rivalConfig = options.rivalConfig;
       state.rival = Rival.createSession({
@@ -915,18 +1081,20 @@
 
     FX.clear();
     clearHint();
+    clearFeverVisuals();
     clearReviewVisuals();
     clearDragVisuals();
 
     const isZen = gameMode === 'zen';
     ui.timeTrack.hidden = isZen;
     ui.zenBar.hidden = !isZen;
+    ui.rushBar.hidden = !isRush;
     ui.versusBar.hidden = !state.rival;
 
-    // Must compute layout AFTER showing/hiding versusBar so boardStage height is exact
     computeLayout();
     renderBoardDOM();
     updateHud();
+    if (isRush) updateRushHud();
     if (state.rival) {
       updateVersusHud(false);
       state.rival.renderPip(ui.rivalPip, layout.isTransposed, meta.theme);
@@ -946,18 +1114,24 @@
 
   function recordRunToHistory(reason, versusOutcome) {
     const isDaily = state.gameMode === 'daily';
+    const isRush = state.gameMode === 'rush';
     const today = state.dailyDate || Engine.getKstDateString();
     const encodedGhost = state.recorder ? state.recorder.encode() : '';
     state.lastRunGhostEncoded = encodedGhost;
 
     let isNewBest = false;
 
-    if (state.gameMode === 'classic' || state.gameMode === 'versus') {
+    if (isRush) {
+      const key = getScaleDiffKey(state.scale, state.difficulty);
+      if (state.score > (meta.bestByRushScaleDiff[key] || 0)) {
+        meta.bestByRushScaleDiff[key] = state.score;
+        isNewBest = true;
+      }
+    } else if (state.gameMode === 'classic' || state.gameMode === 'versus') {
       const key = getScaleDiffKey(state.scale, state.difficulty);
       if (state.score > (meta.bestByScaleDiff[key] || 0)) {
         meta.bestByScaleDiff[key] = state.score;
         isNewBest = true;
-        // Save personal best ghost automatically for future self-ghost races
         if (encodedGhost) {
           meta.ghosts[key] = {
             seed: state.seed,
@@ -1003,7 +1177,7 @@
     }
 
     meta.totalGames += 1;
-    meta.totalApples += state.score;
+    meta.totalApples += state.clearedApples;
 
     const entry = {
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1013,6 +1187,7 @@
       difficulty: state.difficulty,
       seed: state.seed,
       score: state.score,
+      clearedApples: state.clearedApples,
       rivalLabel: state.rival ? state.rival.label : '',
       rivalScore: state.rival ? state.rival.score : null,
       versusOutcome: versusOutcome || '',
@@ -1037,9 +1212,9 @@
     if (state.phase === 'gameover' || state.phase === 'review') return;
     state.phase = 'gameover';
     clearHint();
+    clearFeverVisuals();
     clearDragVisuals();
 
-    // Fairly simulate remaining match time for Rival if player ended early (deadlock/perfect)
     let versusOutcome = '';
     if (state.rival) {
       state.rival.fastForwardTo(state.duration);
@@ -1099,7 +1274,7 @@
       ui.versusSeedLine.hidden = true;
 
       if (reason === 'perfect') {
-        ui.overEyebrow.textContent = 'ALL CLEAR';
+        ui.overEyebrow.textContent = state.gameMode === 'rush' ? 'RUSH ALL CLEAR' : 'ALL CLEAR';
         ui.overTitle.textContent = `PERFECT ${state.totalCells}!`;
       } else if (reason === 'deadlock') {
         ui.overEyebrow.textContent = 'NO MOVES LEFT';
@@ -1108,8 +1283,10 @@
         ui.overEyebrow.textContent = 'ZEN COMPLETE';
         ui.overTitle.textContent = '연습 종료';
       } else {
-        ui.overEyebrow.textContent = 'TIME UP';
-        ui.overTitle.textContent = '시간 종료';
+        ui.overEyebrow.textContent = state.gameMode === 'rush' ? 'RUSH FINISH' : 'TIME UP';
+        ui.overTitle.textContent = state.gameMode === 'rush'
+          ? `러쉬 종료 (${Math.round(state.elapsed)}초 생존)`
+          : '시간 종료';
       }
 
       ui.finalScore.textContent = String(state.score);
@@ -1127,10 +1304,13 @@
         ui.challengeResultPill.hidden = true;
       }
 
-      ui.finalSeed.textContent = seedLine;
+      const feverSuffix = state.gameMode === 'rush' && state.feverCount > 0
+        ? ` · 피버 ${state.feverCount}회`
+        : '';
+      ui.finalSeed.textContent = seedLine + feverSuffix;
     }
 
-    ui.finalRate.textContent = `${Math.round((state.score / state.totalCells) * 100)}%`;
+    ui.finalRate.textContent = `${Math.round((state.clearedApples / state.totalCells) * 100)}%`;
     ui.finalCombo.textContent = `x${state.maxCombo}`;
     ui.finalMaxClear.textContent = `${state.maxClear}개`;
 
@@ -1142,9 +1322,9 @@
       ui.reviewMissedBtn.hidden = true;
     }
 
-    ui.copyChallengeBtn.textContent = state.lastRunGhostEncoded
-      ? '고스트 도전 링크 복사'
-      : '도전 링크 복사';
+    ui.copyChallengeBtn.textContent = state.gameMode === 'rush'
+      ? '러쉬 도전 링크 복사'
+      : (state.lastRunGhostEncoded ? '고스트 도전 링크 복사' : '도전 링크 복사');
 
     if (state.gameMode === 'daily') {
       ui.retryNewBtn.textContent = '오늘 보드 재도전';
@@ -1163,7 +1343,7 @@
 
   function updateHud(nowTs = performance.now()) {
     ui.hudScore.textContent = String(state.score);
-    ui.hudTotal.textContent = `/${state.totalCells}`;
+    ui.hudTotal.textContent = state.gameMode === 'rush' ? 'PTS' : `/${state.totalCells}`;
 
     const modeName = MODE_META[state.gameMode].label;
     const scaleCfg = Engine.getScaleConfig(state.scale);
@@ -1180,9 +1360,9 @@
     } else {
       const t = Math.max(0, state.timeLeft);
       ui.hudTime.textContent = t.toFixed(1);
-      ui.hudTime.classList.toggle('is-urgent', t <= 10);
+      ui.hudTime.classList.toggle('is-urgent', t <= 10 && state.feverTime <= 0);
       ui.timeFill.style.width = `${clamp((t / state.duration) * 100, 0, 100)}%`;
-      ui.timeFill.classList.toggle('is-urgent', t <= 10);
+      ui.timeFill.classList.toggle('is-urgent', t <= 10 && state.feverTime <= 0);
     }
 
     ui.hudMoves.textContent = `조합 ${state.validMoves}`;
@@ -1203,6 +1383,10 @@
       ui.hudTarget.textContent = beaten ? '목표 돌파!' : `목표 ${state.targetScore}`;
     } else {
       ui.hudTarget.hidden = true;
+    }
+
+    if (state.gameMode === 'rush') {
+      updateRushHud(nowTs);
     }
   }
 
@@ -1404,6 +1588,7 @@
     let minT = Infinity;
     let maxR = -Infinity;
     let maxB = -Infinity;
+    let goldenCleared = 0;
 
     for (let r = sel.cr1; r <= sel.cr2; r++) {
       const rowOffset = r * state.cols;
@@ -1411,6 +1596,11 @@
         const idx = rowOffset + c;
         const val = state.board[idx];
         if (val > 0) {
+          const isGolden = Boolean(state.goldenMask && state.goldenMask[idx] === 1);
+          if (isGolden) {
+            goldenCleared += 1;
+            state.goldenMask[idx] = 0;
+          }
           const el = cellEls[idx];
           if (el) {
             const br = el.getBoundingClientRect();
@@ -1419,13 +1609,14 @@
               y: br.top + br.height * 0.5,
               size: br.width,
               value: val,
+              isGolden,
             });
             if (br.left < minL) minL = br.left;
             if (br.top < minT) minT = br.top;
             if (br.right > maxR) maxR = br.right;
             if (br.bottom > maxB) maxB = br.bottom;
 
-            el.classList.remove('is-selected', 'is-match', 'is-over');
+            el.classList.remove('is-selected', 'is-match', 'is-over', 'is-golden');
             el.classList.add('is-empty');
           }
           state.board[idx] = 0;
@@ -1452,14 +1643,65 @@
       state.lastClearTs = now;
       if (state.combo > state.maxCombo) state.maxCombo = state.combo;
 
-      state.score += cleared;
+      state.clearedApples += cleared;
       if (cleared > state.maxClear) state.maxClear = cleared;
 
-      Audio.playClear(state.combo, cleared);
+      let bonusPts = 0;
       const bounds = Number.isFinite(minL)
         ? { left: minL, top: minT, right: maxR, bottom: maxB }
         : null;
-      FX.spawnClearBurst(popItems, bounds, cleared, state.combo, meta.theme);
+      const cx = bounds ? (bounds.left + bounds.right) * 0.5 : window.innerWidth * 0.5;
+      const cy = bounds ? (bounds.top + bounds.bottom) * 0.5 : window.innerHeight * 0.5;
+
+      // Rush Arcade Rules: Multi-clear time extension, Golden Apples, 5-Combo Fever
+      if (state.gameMode === 'rush') {
+        const multiSec = cleared >= 5 ? 5.0 : (cleared === 4 ? 3.0 : (cleared === 3 ? 1.5 : 0));
+        const goldSec = goldenCleared * state.goldenBonusSec;
+        const totalBonusSec = multiSec + goldSec;
+
+        if (goldenCleared > 0) {
+          state.goldenLeft = Math.max(0, state.goldenLeft - goldenCleared);
+          bonusPts += goldenCleared * 2;
+        }
+        if (state.feverTime > 0) {
+          bonusPts += 1;
+        }
+
+        if (totalBonusSec > 0) {
+          state.timeLeft = Math.min(state.maxTime, state.timeLeft + totalBonusSec);
+          // Re-arm urgent countdown tick when time climbs back up
+          if (state.timeLeft > 10) state.lastUrgentSec = 11;
+          else state.lastUrgentSec = Math.ceil(state.timeLeft) + 1;
+
+          flashTimeBonus();
+          const secLabel = Number.isInteger(totalBonusSec)
+            ? `+${totalBonusSec}s`
+            : `+${totalBonusSec.toFixed(1)}s`;
+          FX.spawnTimeBonus(
+            cx,
+            cy,
+            goldenCleared > 0 ? `${secLabel} GOLD!` : secLabel,
+            goldenCleared > 0,
+            meta.theme
+          );
+        }
+
+        if (state.combo >= 5 && state.combo % 5 === 0) {
+          state.feverTime = state.feverDuration;
+          state.feverCount += 1;
+          Audio.playFeverStart();
+          FX.spawnBanner('FEVER TIME! 0.5x', '#f59e0b', meta.theme);
+        }
+      }
+
+      state.score += cleared + bonusPts;
+
+      if (goldenCleared > 0) {
+        Audio.playGoldenClear();
+      } else {
+        Audio.playClear(state.combo, cleared);
+      }
+      FX.spawnClearBurst(popItems, bounds, cleared, state.combo, meta.theme, { bonusPts });
 
       state.analyzer.rebuild();
       const scan = state.analyzer.scanValidMoves();
@@ -1469,10 +1711,14 @@
         updateVersusHud(true);
       }
 
-      if (state.score >= state.totalCells) {
+      if (state.clearedApples >= state.totalCells) {
         endGame('perfect');
       } else if (state.validMoves === 0) {
-        endGame('deadlock');
+        if (state.gameMode === 'rush' && state.shuffleLeft > 0) {
+          showToast('남은 조합 없음! 상단 셔플 버튼으로 판을 뒤집으세요!', 2800);
+        } else {
+          endGame('deadlock');
+        }
       }
     }
   }
@@ -1482,10 +1728,11 @@
     ui.statBestMini.textContent = `${getScaleOverallBest('mini')}/60`;
     ui.statBestCompact.textContent = `${getScaleOverallBest('compact')}/104`;
     ui.statBestClassic.textContent = `${getScaleOverallBest('classic')}/170`;
+    ui.statBestRush.textContent = `${getRushOverallBest()}점`;
     const vr = meta.versusRecord;
     ui.statVersusRecord.textContent = `${vr.wins}승 ${vr.losses}패`;
     ui.statBestDaily.textContent = String(getTodayDailyBest());
-    ui.statTotalGames.textContent = `${meta.totalGames}판`;
+    ui.statTotalGames.textContent = String(meta.totalGames);
     ui.statTotalApples.textContent = meta.totalApples.toLocaleString();
 
     if (!meta.history.length) {
@@ -1502,7 +1749,11 @@
         const diffLabel = Engine.getDifficultyConfig(diffId).shortLabel;
         const modeCls = item.mode === 'daily'
           ? ' is-daily'
-          : (item.mode === 'zen' ? ' is-zen' : (item.mode === 'versus' ? ' is-versus' : ''));
+          : (item.mode === 'zen'
+            ? ' is-zen'
+            : (item.mode === 'versus'
+              ? ' is-versus'
+              : (item.mode === 'rush' ? ' is-rush' : '')));
         const scaleBadge = item.mode !== 'daily'
           ? `<span class="history-mode">${scaleCfg.dimsLabel}</span>`
           : '';
@@ -1512,17 +1763,22 @@
         const diffBadge = item.mode !== 'daily'
           ? `<span class="history-mode${diffId === 'hard' ? ' is-hard' : ''}">${diffLabel}</span>`
           : '';
+        const scoreLabel = item.mode === 'rush'
+          ? `${item.score}점`
+          : `${item.score}/${item.totalCells || scaleCfg.totalCells}`;
         const versusSub = item.mode === 'versus' && item.rivalLabel
           ? `vs ${item.rivalLabel}(${item.rivalScore}) · `
           : '';
         const timeText = item.mode === 'zen'
           ? `경과 ${formatMmSs(item.elapsed || 0)}`
-          : `남은 ${item.timeLeft != null ? `${item.timeLeft}s` : '0s'}`;
+          : (item.mode === 'rush'
+            ? `생존 ${item.elapsed || 0}s`
+            : `남은 ${item.timeLeft != null ? `${item.timeLeft}s` : '0s'}`);
         return `
           <div class="history-item">
             <div class="history-main">
               <div class="history-top">
-                <span class="history-score">${item.score}/${item.totalCells || scaleCfg.totalCells}</span>
+                <span class="history-score">${scoreLabel}</span>
                 <span class="history-mode${modeCls}">${mInfo.label}</span>
                 ${outcomeBadge}
                 ${scaleBadge}
@@ -1560,11 +1816,12 @@
       state.difficulty,
       state.scale,
       state.score,
-      state.lastRunGhostEncoded
+      state.lastRunGhostEncoded,
+      state.gameMode === 'rush' ? 'rush' : 'classic'
     );
     const scaleCfg = Engine.getScaleConfig(state.scale);
     const diffLabel = Engine.getDifficultyConfig(state.difficulty).shortLabel;
-    const hasGhost = Boolean(state.lastRunGhostEncoded);
+    const hasGhost = state.gameMode !== 'rush' && Boolean(state.lastRunGhostEncoded);
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(url);
@@ -1579,16 +1836,17 @@
         temp.remove();
       }
       showToast(
-        hasGhost
-          ? `고스트 도전 링크 복사! (${scaleCfg.dimsLabel} · ${diffLabel} · ${state.score}점)`
-          : `도전 링크 복사 (${scaleCfg.dimsLabel} · ${diffLabel} · #${state.seed})`
+        state.gameMode === 'rush'
+          ? `러쉬 도전 링크 복사! (${scaleCfg.dimsLabel} · ${diffLabel} · ${state.score}점)`
+          : (hasGhost
+            ? `고스트 도전 링크 복사! (${scaleCfg.dimsLabel} · ${diffLabel} · ${state.score}점)`
+            : `도전 링크 복사 (${scaleCfg.dimsLabel} · ${diffLabel} · #${state.seed})`)
       );
     } catch {
       showToast('링크 복사에 실패했어요.');
     }
   }
 
-  // Build Versus launch config cleanly for AI / Self-Ghost / Friend-Ghost
   function launchVersusFromSelection() {
     if (selectedRivalTier === 'self') {
       const saved = getSavedSelfGhost(selectedScale, selectedDifficulty);
@@ -1693,6 +1951,7 @@
   function clearIncomingChallenge(silent = false) {
     activeChallenge = {
       hasChallenge: false,
+      mode: 'classic',
       seed: '',
       difficulty: 'normal',
       scale: 'classic',
@@ -1718,7 +1977,10 @@
       saveMeta();
 
       const hasGhost = activeChallenge.hasChallenge && Boolean(activeChallenge.ghostMoves);
-      if (activeChallenge.hasChallenge && ((hasGhost && nextMode !== 'versus') || (!hasGhost && nextMode !== 'classic'))) {
+      const expectedMode = activeChallenge.mode === 'rush'
+        ? 'rush'
+        : (hasGhost ? 'versus' : 'classic');
+      if (activeChallenge.hasChallenge && nextMode !== expectedMode) {
         clearIncomingChallenge(true);
         showToast(`${MODE_META[nextMode].label} 모드로 전환했어요.`);
       } else {
@@ -1780,7 +2042,16 @@
 
   ui.startBtn.addEventListener('click', () => {
     if (activeChallenge.hasChallenge) {
-      if (activeChallenge.ghostMoves) {
+      if (activeChallenge.mode === 'rush') {
+        startGame({
+          gameMode: 'rush',
+          scale: activeChallenge.scale,
+          difficulty: activeChallenge.difficulty,
+          seed: activeChallenge.seed,
+          targetScore: activeChallenge.targetScore,
+          isChallenge: true,
+        });
+      } else if (activeChallenge.ghostMoves) {
         startGame({
           gameMode: 'versus',
           scale: activeChallenge.scale,
@@ -1822,6 +2093,7 @@
   ui.menuBtn.addEventListener('click', () => {
     state.phase = 'title';
     clearHint();
+    clearFeverVisuals();
     clearReviewVisuals();
     clearDragVisuals();
     FX.clear();
@@ -1830,6 +2102,7 @@
     ui.startOverlay.hidden = false;
   });
 
+  ui.shuffleBtn.addEventListener('click', useRushShuffle);
   ui.hintBtn.addEventListener('click', showZenHint);
   ui.zenFinishBtn.addEventListener('click', () => {
     if (state.phase === 'playing' && state.gameMode === 'zen') {
@@ -1907,6 +2180,7 @@
 
   ui.homeBtn.addEventListener('click', () => {
     state.phase = 'title';
+    clearFeverVisuals();
     clearReviewVisuals();
     ui.gameoverOverlay.hidden = true;
     syncTitleUI();
@@ -1940,8 +2214,9 @@
     const scale = Engine.normalizeScale(btn.dataset.replayScale);
     const diff = Engine.normalizeDifficulty(btn.dataset.replayDiff);
     const prevScore = Number(btn.dataset.replayScore) || 0;
+    const replayMode = mode === 'zen' ? 'zen' : (mode === 'rush' ? 'rush' : 'classic');
     startGame({
-      gameMode: mode === 'zen' ? 'zen' : 'classic',
+      gameMode: replayMode,
       scale: mode === 'daily' ? 'classic' : scale,
       difficulty: mode === 'daily' ? 'normal' : diff,
       seed,
@@ -1961,14 +2236,13 @@
     });
   });
 
-  // Main Timer + Real-Time Rival Simulation Loop
+  // Main Timer + Rush Fever + Real-Time Rival Simulation Loop
   function tick(now) {
     if (state.phase === 'playing') {
       const dt = Math.min((now - state.lastTickTs) / 1000, 0.15);
       state.lastTickTs = now;
       state.elapsed += dt;
 
-      // Update real-time AI / Ghost Rival
       if (state.rival) {
         const prevFlashCount = state.rival.flashes.length;
         const evt = state.rival.step(state.elapsed, dt);
@@ -1998,7 +2272,13 @@
       }
 
       if (state.gameMode !== 'zen') {
-        state.timeLeft = Math.max(0, state.timeLeft - dt);
+        let drainScale = 1.0;
+        if (state.gameMode === 'rush' && state.feverTime > 0) {
+          state.feverTime = Math.max(0, state.feverTime - dt);
+          drainScale = state.feverTimeScale;
+        }
+        state.timeLeft = Math.max(0, state.timeLeft - dt * drainScale);
+
         const secCeil = Math.ceil(state.timeLeft);
         if (secCeil > 0 && secCeil <= 10 && secCeil < state.lastUrgentSec) {
           state.lastUrgentSec = secCeil;
