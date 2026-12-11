@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const CACHE_VERSION = 'apple-ten-pwa-v4';
+  const CACHE_VERSION = 'apple-ten-pwa-v4.1';
   const STATIC_ASSETS = [
     './',
     './index.html',
@@ -11,6 +11,8 @@
     './rival.js',
     './fx.js',
     './audio.js',
+    './poster.js',
+    './pwa.js',
     './icon.svg',
     './manifest.webmanifest',
   ];
@@ -58,6 +60,8 @@
       pathname.endsWith('/rival.js') ||
       pathname.endsWith('/fx.js') ||
       pathname.endsWith('/audio.js') ||
+      pathname.endsWith('/poster.js') ||
+      pathname.endsWith('/pwa.js') ||
       pathname.endsWith('/manifest.webmanifest')
     );
   }
