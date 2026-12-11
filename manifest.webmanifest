@@ -1,0 +1,30 @@
+{
+  "name": "APPLE TEN",
+  "short_name": "APPLE TEN",
+  "description": "합이 10이 되는 사과를 드래그해 제거하는 무빌드 아케이드·대결·러쉬 퍼즐 게임",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#faf7f2",
+  "theme_color": "#faf7f2",
+  "lang": "ko",
+  "categories": [
+    "games",
+    "puzzle"
+  ],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
