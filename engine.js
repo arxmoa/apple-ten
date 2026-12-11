@@ -5,8 +5,58 @@
   const CANONICAL_COLS = 10;
   const TOTAL_CELLS = CANONICAL_ROWS * CANONICAL_COLS;
   const TARGET_SUM = 10;
-  const MIN_ADJACENT_PAIRS = 12;
   const SEED_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+  // Difficulty presets (all satisfy 9<=1 & 8<=2+floor((1-9)/2) & sum%10===0)
+  const DIFFICULTIES = {
+    easy: {
+      id: 'easy',
+      label: '이지',
+      shortLabel: '이지',
+      duration: 150,
+      hideSum: false,
+      penaltySec: 0,
+      minAdjacentPairs: 16,
+      // Heavy on 1~5, lighter on 8~9 for smooth multi-apple chains
+      weights: [14, 14, 14, 14, 14, 10, 9, 6, 5],
+      desc: '150초 · 낮은 숫자 비중 확대 · 3~5개 연쇄 입문',
+    },
+    normal: {
+      id: 'normal',
+      label: '노멀',
+      shortLabel: '노멀',
+      duration: 120,
+      hideSum: false,
+      penaltySec: 0,
+      minAdjacentPairs: 12,
+      // Balanced classic distribution with fair 9<=1 / 8-balance guarantee
+      weights: [11.5, 11.5, 11.2, 11.2, 11.2, 11.2, 11.2, 10.5, 10.5],
+      desc: '120초 · 공정 보드(9≤1 보장) · 표준 사과게임',
+    },
+    hard: {
+      id: 'hard',
+      label: '하드',
+      shortLabel: '하드',
+      duration: 90,
+      hideSum: true,
+      penaltySec: 2,
+      minAdjacentPairs: 10,
+      // Higher 6~9 density + hidden sum badge + -2s wrong-drag penalty
+      weights: [11, 10, 8.5, 8.5, 9, 13.5, 14.5, 13, 12],
+      desc: '90초 · <strong>합계 숨김(암산)</strong> · 오답 드래그 <strong>-2초</strong>',
+    },
+  };
+
+  function normalizeDifficulty(raw) {
+    const key = String(raw || '').toLowerCase().trim();
+    if (key === 'easy' || key === 'e') return 'easy';
+    if (key === 'hard' || key === 'h') return 'hard';
+    return 'normal';
+  }
+
+  function getDifficultyConfig(raw) {
+    return DIFFICULTIES[normalizeDifficulty(raw)];
+  }
 
   function sanitizeSeed(raw) {
     if (!raw) return '';
@@ -75,6 +125,82 @@
     };
   }
 
+  function pickWeightedDigit(rng, weights) {
+    let total = 0;
+    for (let i = 0; i < weights.length; i++) total += weights[i];
+    let r = rng() * total;
+    for (let i = 0; i < weights.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return i + 1;
+    }
+    return 9;
+  }
+
+  function countFrequencies(board) {
+    const cnt = new Int32Array(10);
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      const v = board[i];
+      if (v >= 1 && v <= 9) cnt[v] += 1;
+    }
+    return cnt;
+  }
+
+  function isFairCounts(cnt) {
+    if (cnt[9] > cnt[1]) return false;
+    const spareOnes = cnt[1] - cnt[9];
+    if (cnt[8] > cnt[2] + Math.floor(spareOnes / 2)) return false;
+    return true;
+  }
+
+  // Guarantees mathematical solvability prerequisites:
+  // 1) count(9) <= count(1)  (every 9 can only pair with a 1)
+  // 2) count(8) <= count(2) + floor((count(1) - count(9)) / 2)
+  function enforceFairBalance(board, rng, diffId, lockedIndices = null) {
+    const cnt = countFrequencies(board);
+
+    const pickCellWithVal = (targetVal) => {
+      const idxs = [];
+      for (let i = 0; i < TOTAL_CELLS; i++) {
+        if (board[i] === targetVal && (!lockedIndices || !lockedIndices.has(i))) {
+          idxs.push(i);
+        }
+      }
+      if (idxs.length === 0) return -1;
+      return idxs[Math.floor(rng() * idxs.length)];
+    };
+
+    // Step 1: Fix count(9) <= count(1)
+    let guard = 0;
+    while (cnt[9] > cnt[1] && guard < 100) {
+      guard += 1;
+      const idx = pickCellWithVal(9);
+      if (idx === -1) break;
+      const excess = cnt[9] - cnt[1];
+      const replacement = excess >= 2
+        ? 1
+        : (diffId === 'hard' ? 7 : (diffId === 'easy' ? 4 : 5));
+      board[idx] = replacement;
+      cnt[9] -= 1;
+      cnt[replacement] += 1;
+    }
+
+    // Step 2: Fix count(8) <= count(2) + floor((count(1) - count(9)) / 2)
+    guard = 0;
+    while (cnt[8] > cnt[2] + Math.floor((cnt[1] - cnt[9]) / 2) && guard < 100) {
+      guard += 1;
+      const idx = pickCellWithVal(8);
+      if (idx === -1) break;
+      const maxEights = cnt[2] + Math.floor((cnt[1] - cnt[9]) / 2);
+      const excess = cnt[8] - maxEights;
+      const replacement = excess >= 2
+        ? 2
+        : (diffId === 'hard' ? 6 : (diffId === 'easy' ? 3 : 4));
+      board[idx] = replacement;
+      cnt[8] -= 1;
+      cnt[replacement] += 1;
+    }
+  }
+
   function countAdjacentTenPairs(board) {
     let pairs = 0;
     for (let r = 0; r < CANONICAL_ROWS; r++) {
@@ -93,78 +219,91 @@
     return pairs;
   }
 
-  function fixSumModTen(board, rng, lockedIndices = null) {
+  // Adjusts one unlocked cell so total sum % 10 === 0 WITHOUT violating fairness constraints
+  function fixSumModTenFair(board, rng, lockedIndices = null) {
     let total = 0;
     for (let i = 0; i < TOTAL_CELLS; i++) total += board[i];
     const rem = total % 10;
     if (rem === 0) return;
 
-    const candidates = [];
+    const cnt = countFrequencies(board);
+    const fairCandidates = [];
+    const fallbackCandidates = [];
+
     for (let i = 0; i < TOTAL_CELLS; i++) {
       if (lockedIndices && lockedIndices.has(i)) continue;
-      if (board[i] !== rem) candidates.push(i);
+      const oldV = board[i];
+      if (oldV === rem) continue;
+      const newV = oldV > rem ? oldV - rem : oldV + (10 - rem);
+      if (newV < 1 || newV > 9) continue;
+
+      fallbackCandidates.push({ idx: i, newV });
+
+      cnt[oldV] -= 1;
+      cnt[newV] += 1;
+      const fair = isFairCounts(cnt);
+      cnt[newV] -= 1;
+      cnt[oldV] += 1;
+
+      if (fair) {
+        fairCandidates.push({ idx: i, newV });
+      }
     }
 
-    if (candidates.length > 0) {
-      const idx = candidates[Math.floor(rng() * candidates.length)];
-      if (board[idx] > rem) {
-        board[idx] -= rem;
-      } else {
-        board[idx] += 10 - rem;
-      }
-      return;
-    }
-
-    const unlocked = [];
-    for (let i = 0; i < TOTAL_CELLS; i++) {
-      if (!lockedIndices || !lockedIndices.has(i)) unlocked.push(i);
-    }
-    if (unlocked.length >= 2) {
-      const i1 = unlocked[0];
-      const i2 = unlocked[1];
-      const v = board[i1];
-      if (v >= 2) {
-        board[i1] = v - 1;
-        board[i2] = ((board[i2] - 1 + (10 - ((rem - 1 + 10) % 10))) % 9) + 1;
-      }
+    const pool = fairCandidates.length > 0 ? fairCandidates : fallbackCandidates;
+    if (pool.length > 0) {
+      const pick = pool[Math.floor(rng() * pool.length)];
+      board[pick.idx] = pick.newV;
     }
   }
 
-  function createCanonicalBoard(seedInput) {
+  function createCanonicalBoard(seedInput, difficultyInput = 'normal') {
+    const diff = getDifficultyConfig(difficultyInput);
     const seed = sanitizeSeed(seedInput) || generateSeed();
-    const rng = createRng(seed);
-    let board = new Uint8Array(TOTAL_CELLS);
+    const rngKey = diff.id === 'normal' ? seed : `${diff.id}:${seed}`;
+    const rng = createRng(rngKey);
+    const board = new Uint8Array(TOTAL_CELLS);
 
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 48; attempt++) {
       for (let i = 0; i < TOTAL_CELLS; i++) {
-        board[i] = 1 + Math.floor(rng() * 9);
+        board[i] = pickWeightedDigit(rng, diff.weights);
       }
-      fixSumModTen(board, rng);
-      if (countAdjacentTenPairs(board) >= MIN_ADJACENT_PAIRS) {
+      enforceFairBalance(board, rng, diff.id);
+      fixSumModTenFair(board, rng);
+
+      if (countAdjacentTenPairs(board) >= diff.minAdjacentPairs && isFairCounts(countFrequencies(board))) {
         return {
           seed,
+          difficulty: diff.id,
           board,
           adjacentPairs: countAdjacentTenPairs(board),
         };
       }
     }
 
+    // Deterministic guaranteed fallback: plant balanced adjacent pairs summing to 10
     const locked = new Set();
-    for (let p = 0; p < MIN_ADJACENT_PAIRS; p++) {
-      const r = p;
+    const pairDigits = diff.id === 'easy'
+      ? [5, 4, 3, 2, 6, 7]
+      : (diff.id === 'hard' ? [9, 8, 7, 6, 5, 4] : [7, 6, 5, 4, 8, 9]);
+
+    for (let p = 0; p < diff.minAdjacentPairs; p++) {
+      const r = p % CANONICAL_ROWS;
       const c = (p * 2) % (CANONICAL_COLS - 1);
       const i1 = r * CANONICAL_COLS + c;
       const i2 = i1 + 1;
-      const a = 1 + Math.floor(rng() * 9);
+      const a = pairDigits[p % pairDigits.length];
       board[i1] = a;
       board[i2] = TARGET_SUM - a;
       locked.add(i1);
       locked.add(i2);
     }
-    fixSumModTen(board, rng, locked);
+    enforceFairBalance(board, rng, diff.id, locked);
+    fixSumModTenFair(board, rng, locked);
 
     return {
       seed,
+      difficulty: diff.id,
       board,
       adjacentPairs: countAdjacentTenPairs(board),
     };
@@ -214,8 +353,7 @@
       );
     }
 
-    // Scans all 8,415 rectangles in O(R^2 * C^2) (< 0.4ms)
-    // Counts distinct minimal bounding rectangles summing to 10
+    // Fast O(R^2 * C^2) scan (< 0.4ms) for deadlock & Zen hint
     function scanValidMoves(excludeKey = '') {
       let count = 0;
       let best = null;
@@ -258,6 +396,70 @@
       return { count, sample: best || fallback };
     }
 
+    // Collects top missed moves for Game Over review, sorted by most apples cleared DESC, then compact area ASC
+    function getTopMissedMoves(limit = 8) {
+      const moves = [];
+
+      for (let r1 = 0; r1 < CANONICAL_ROWS; r1++) {
+        for (let r2 = r1; r2 < CANONICAL_ROWS; r2++) {
+          for (let c1 = 0; c1 < CANONICAL_COLS; c1++) {
+            for (let c2 = c1; c2 < CANONICAL_COLS; c2++) {
+              const s = rectSum(r1, c1, r2, c2);
+              if (s > TARGET_SUM) break;
+              if (s !== TARGET_SUM) continue;
+
+              if (
+                rectCount(r1, c1, r1, c2) > 0 &&
+                rectCount(r2, c1, r2, c2) > 0 &&
+                rectCount(r1, c1, r2, c1) > 0 &&
+                rectCount(r1, c2, r2, c2) > 0
+              ) {
+                const apples = rectCount(r1, c1, r2, c2);
+                const area = (r2 - r1 + 1) * (c2 - c1 + 1);
+                moves.push({
+                  r1,
+                  c1,
+                  r2,
+                  c2,
+                  key: `${r1},${c1},${r2},${c2}`,
+                  apples,
+                  area,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      moves.sort((a, b) => {
+        if (b.apples !== a.apples) return b.apples - a.apples;
+        if (a.area !== b.area) return a.area - b.area;
+        return a.r1 - b.r1 || a.c1 - b.c1;
+      });
+
+      const top = moves.slice(0, limit);
+      for (let i = 0; i < top.length; i++) {
+        const m = top[i];
+        const values = [];
+        const indices = [];
+        for (let r = m.r1; r <= m.r2; r++) {
+          const rowOff = r * CANONICAL_COLS;
+          for (let c = m.c1; c <= m.c2; c++) {
+            const idx = rowOff + c;
+            const v = board[idx];
+            if (v > 0) {
+              values.push(v);
+              indices.push(idx);
+            }
+          }
+        }
+        m.values = values;
+        m.indices = indices;
+      }
+
+      return top;
+    }
+
     rebuild();
 
     return {
@@ -265,6 +467,7 @@
       rectSum,
       rectCount,
       scanValidMoves,
+      getTopMissedMoves,
     };
   }
 
@@ -291,6 +494,9 @@
     CANONICAL_COLS,
     TOTAL_CELLS,
     TARGET_SUM,
+    DIFFICULTIES,
+    normalizeDifficulty,
+    getDifficultyConfig,
     sanitizeSeed,
     generateSeed,
     getKstDateString,

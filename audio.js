@@ -147,10 +147,43 @@
     }
   }
 
+  // Hard mode wrong-sum penalty buzz (-2s)
+  function playMiss() {
+    const c = ensureContext();
+    if (c && master) {
+      const t = c.currentTime;
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(195, t);
+      osc.frequency.exponentialRampToValueAtTime(112, t + 0.14);
+
+      const filter = c.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 620;
+
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.22, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    }
+    haptic([24, 24, 24]);
+  }
+
   function playHint() {
     playMarimbaNote(880, 0.14, 0.22, 0);
     playMarimbaNote(1318.51, 0.14, 0.28, 0.065);
     haptic(8);
+  }
+
+  function playReviewStep() {
+    playMarimbaNote(783.99, 0.11, 0.12, 0);
+    haptic(6);
   }
 
   function playCountdownTick(secLeft) {
@@ -201,7 +234,9 @@
     haptic,
     playSnapTen,
     playClear,
+    playMiss,
     playHint,
+    playReviewStep,
     playCountdownTick,
     playStart,
     playGameOver,

@@ -23,7 +23,7 @@
         <div class="hud-center">
           <strong id="hud-time" class="time-value">120.0</strong>
           <div class="meta-pills">
-            <span id="hud-mode" class="meta-pill is-mode">클래식</span>
+            <span id="hud-mode" class="meta-pill is-mode">클래식 · 노멀</span>
             <span id="hud-moves" class="meta-pill">조합 0</span>
             <span id="hud-combo" class="meta-pill is-combo" hidden>x2</span>
             <span id="hud-target" class="meta-pill is-target" hidden>목표 0</span>
@@ -58,6 +58,20 @@
     </main>
   </div>
 
+  <!-- Game Over Missed-Move Review Floating Bar -->
+  <div id="review-bar" class="review-bar" hidden aria-label="놓친 조합 복기">
+    <div class="review-info">
+      <span id="review-index" class="review-index">놓친 조합 1/1</span>
+      <strong id="review-formula" class="review-formula">4개 묶음 · 1+2+3+4 = 10</strong>
+    </div>
+    <div class="review-controls">
+      <button id="review-prev-btn" class="review-btn" type="button" aria-label="이전 놓친 조합">◀ 이전</button>
+      <button id="review-next-btn" class="review-btn" type="button" aria-label="다음 놓친 조합">다음 ▶</button>
+      <button id="review-retry-btn" class="review-btn is-accent" type="button">같은 시드 재도전</button>
+      <button id="review-back-btn" class="review-btn" type="button">결과로</button>
+    </div>
+  </div>
+
   <!-- Fixed Selection Box, Anti-Occlusion Sum Badge & Physics Pop FX Canvas -->
   <div id="drag-box" class="drag-box" hidden aria-hidden="true"></div>
   <div id="sum-badge" class="sum-badge" hidden aria-hidden="true">0</div>
@@ -66,7 +80,7 @@
   <!-- Start Overlay -->
   <div id="start-overlay" class="overlay">
     <div class="card">
-      <div class="eyebrow">MAKE 10 // STAGE 3 MODES</div>
+      <div class="eyebrow">MAKE 10 // FAIR BOARD &amp; DIFFICULTY</div>
       <h1 class="title">APPLE <span>TEN</span></h1>
       <p id="mode-subtitle" class="subtitle">120초 동안 합이 <strong>정확히 10</strong>인 사과를 최대한 제거하세요.</p>
 
@@ -86,9 +100,26 @@
         <button type="button" class="mode-tab" role="tab" data-mode="zen">젠 연습</button>
       </div>
 
+      <!-- 3 Difficulty Presets -->
+      <div id="diff-picker" class="diff-picker" role="group" aria-label="난이도 선택">
+        <button type="button" class="diff-chip" data-diff="easy">
+          <span>이지</span>
+          <small>150초</small>
+        </button>
+        <button type="button" class="diff-chip is-active" data-diff="normal">
+          <span>노멀</span>
+          <small>120초</small>
+        </button>
+        <button type="button" class="diff-chip is-hard" data-diff="hard">
+          <span>하드</span>
+          <small>90초·암산</small>
+        </button>
+      </div>
+      <div id="diff-note" class="diff-note">공정 보드(9≤1 보장) · 표준 사과게임</div>
+
       <div class="stat-strip">
         <div class="stat-box">
-          <span id="best-label" class="stat-label">CLASSIC BEST</span>
+          <span id="best-label" class="stat-label">NORMAL BEST</span>
           <strong id="best-score">0</strong>
         </div>
         <div class="stat-box">
@@ -111,8 +142,8 @@
       </div>
 
       <div class="tips">
-        <span>데일리 보드는 한국 시간(KST) 자정마다 모두 같은 보드로 갱신됩니다</span>
-        <span>폰(10×17) · PC(17×10) 전치 호환으로 같은 시드 대결 가능</span>
+        <span>모든 보드는 9≤1 · 8 균형 · 합 10의 배수로 억지 데드락을 방지합니다</span>
+        <span>종료 후 놓친 최대 조합을 보드 위에서 바로 복기할 수 있어요</span>
       </div>
     </div>
   </div>
@@ -130,7 +161,7 @@
           <span id="new-best-pill" class="badge-pill is-gold" hidden>NEW BEST</span>
           <span id="challenge-result-pill" class="badge-pill is-win" hidden></span>
         </div>
-        <div id="final-seed" class="final-seed">클래식 · SEED #------</div>
+        <div id="final-seed" class="final-seed">클래식 · 노멀 · SEED #------</div>
       </div>
 
       <div class="stat-strip three">
@@ -147,6 +178,8 @@
           <strong id="final-max-clear">0개</strong>
         </div>
       </div>
+
+      <button id="review-missed-btn" class="review-entry-btn" type="button" hidden>놓친 조합 복기</button>
 
       <div class="share-row">
         <button id="copy-challenge-btn" class="share-btn" type="button">도전 링크 복사</button>
@@ -174,9 +207,20 @@
 
       <div class="stat-strip three compact-mb">
         <div class="stat-box">
-          <span class="stat-label">클래식 최고</span>
-          <strong id="stat-best-classic">0</strong>
+          <span class="stat-label">클래식 이지</span>
+          <strong id="stat-best-easy">0</strong>
         </div>
+        <div class="stat-box">
+          <span class="stat-label">클래식 노멀</span>
+          <strong id="stat-best-normal">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">클래식 하드</span>
+          <strong id="stat-best-hard">0</strong>
+        </div>
+      </div>
+
+      <div class="stat-strip three compact-mb">
         <div class="stat-box">
           <span class="stat-label">오늘 데일리</span>
           <strong id="stat-best-daily">0</strong>
@@ -185,21 +229,14 @@
           <span class="stat-label">젠 최고</span>
           <strong id="stat-best-zen">0</strong>
         </div>
-      </div>
-
-      <div class="stat-strip compact-mb">
         <div class="stat-box">
           <span class="stat-label">총 플레이</span>
           <strong id="stat-total-games">0판</strong>
         </div>
-        <div class="stat-box">
-          <span class="stat-label">누적 제거 사과</span>
-          <strong id="stat-total-apples">0개</strong>
-        </div>
       </div>
 
       <div class="history-head">
-        <span class="stat-label">최근 20판 기록 (시드 터치 시 재도전)</span>
+        <span class="stat-label">최근 20판 기록 (누적 <span id="stat-total-apples">0</span>개 제거)</span>
         <button id="clear-history-btn" class="link-btn danger-link" type="button">기록 비우기</button>
       </div>
 

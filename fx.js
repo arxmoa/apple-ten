@@ -80,7 +80,8 @@
         scoreColor: '#34d399',
         bigScoreColor: '#fde047',
         comboColor: '#fbbf24',
-        textStroke: 'rgba(15, 23, 42, 0.85)',
+        penaltyColor: '#fb7185',
+        textStroke: 'rgba(15, 23, 42, 0.9)',
       };
     }
     if (theme === 'focus') {
@@ -94,7 +95,8 @@
         scoreColor: '#059669',
         bigScoreColor: '#d97706',
         comboColor: '#ea580c',
-        textStroke: 'rgba(255, 255, 255, 0.92)',
+        penaltyColor: '#e11d48',
+        textStroke: 'rgba(255, 255, 255, 0.94)',
       };
     }
     return {
@@ -107,8 +109,30 @@
       scoreColor: '#059669',
       bigScoreColor: '#d97706',
       comboColor: '#ea580c',
-      textStroke: 'rgba(255, 255, 255, 0.92)',
+      penaltyColor: '#dc2626',
+      textStroke: 'rgba(255, 255, 255, 0.94)',
     };
+  }
+
+  function spawnPenalty(x, y, sum, penaltySec, theme) {
+    if (!ctx) return;
+    const palette = getPalette(theme);
+    const safeX = clamp(x, 70, W - 70);
+    const safeY = clamp(y, 76, H - 64);
+
+    popups.push({
+      x: safeX,
+      y: safeY,
+      vy: -54,
+      text: `-${penaltySec}s (${sum})`,
+      size: 21,
+      color: palette.penaltyColor,
+      stroke: palette.textStroke,
+      life: 0.85,
+      maxLife: 0.85,
+    });
+
+    ensureLoop();
   }
 
   function spawnClearBurst(items, bounds, count, combo, theme) {
@@ -118,7 +142,6 @@
     const centerX = bounds ? (bounds.left + bounds.right) * 0.5 : items[0].x;
     const centerY = bounds ? (bounds.top + bounds.bottom) * 0.5 : items[0].y;
 
-    // 1. Cleared region flash
     if (bounds) {
       flashes.push({
         x: bounds.left - 3,
@@ -132,7 +155,6 @@
       });
     }
 
-    // 2. Parabolic popping apples / tiles
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       const dx = it.x - centerX;
@@ -155,7 +177,6 @@
         palette,
       });
 
-      // Crisp burst sparks
       const sparkCount = count >= 3 ? 6 : 4;
       for (let s = 0; s < sparkCount; s++) {
         const a = Math.random() * Math.PI * 2;
@@ -173,7 +194,6 @@
       }
     }
 
-    // 3. Floating score (+2, +3!, +4!!) & tempo combo badge
     const safeX = clamp(centerX, 56, W - 56);
     const safeY = clamp(centerY, 72, H - 56);
     const bang = count >= 4 ? '!!' : (count === 3 ? '!' : '');
@@ -235,7 +255,6 @@
       ctx.textBaseline = 'middle';
       ctx.fillText(String(a.value), 0, 1);
     } else {
-      // Apple body
       const grad = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r * 1.15);
       grad.addColorStop(0, '#ff9aa0');
       grad.addColorStop(0.35, a.palette.appleTop);
@@ -246,7 +265,6 @@
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
 
-      // Leaf
       ctx.save();
       ctx.translate(r * 0.22, -r * 0.92);
       ctx.rotate(-0.32);
@@ -256,7 +274,6 @@
       ctx.fill();
       ctx.restore();
 
-      // Number
       ctx.fillStyle = '#ffffff';
       ctx.font = `900 ${Math.max(12, Math.floor(a.size * 0.52))}px "Pretendard", system-ui, sans-serif`;
       ctx.textAlign = 'center';
@@ -273,7 +290,6 @@
 
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Region flashes
     for (let i = flashes.length - 1; i >= 0; i--) {
       const fl = flashes[i];
       fl.life -= dt;
@@ -294,7 +310,6 @@
       ctx.restore();
     }
 
-    // 2. Sparks
     for (let i = sparks.length - 1; i >= 0; i--) {
       const sp = sparks[i];
       sp.life -= dt;
@@ -316,7 +331,6 @@
       ctx.restore();
     }
 
-    // 3. Parabolic apples
     for (let i = apples.length - 1; i >= 0; i--) {
       const a = apples[i];
       a.life -= dt;
@@ -332,7 +346,6 @@
       drawPoppingApple(a);
     }
 
-    // 4. Floating popups
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i];
       p.life -= dt;
@@ -372,6 +385,7 @@
 
   window.AppleFX = {
     spawnClearBurst,
+    spawnPenalty,
     clear,
   };
 })();
