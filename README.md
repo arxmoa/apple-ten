@@ -1,2 +1,16 @@
-# apple-ten
-APPLE TEN — Zero-Build mobile-first Make-10 apple puzzle with 62%-core touch hitboxes, 2D prefix-sum deadlock detection, and transposed seed compatibility
+# APPLE TEN (사과게임 · 1단계 코어)
+
+외부 라이브러리 없이 순수 HTML/CSS/JS로 구현한 모바일 우선 **사과게임 (Make 10)** 1단계 코어 버전입니다.
+
+## 1단계 구현 범위
+
+- **세로 10×17 / 가로 17×10 전치 시드 호환 (`engine.js`):** 모든 보드는 결정론적 PRNG(Mulberry32)로 표준 `10×17`(170칸) 배열을 생성하며, 가로가 넓은 화면에서는 배열을 전치(Transpose)해 `17×10`으로 배치합니다. 폰과 PC에서 같은 `?seed=`로 접속해도 100% 동일한 퍼즐 구조로 플레이합니다.
+- **공정 보드 보장:** 전체 숫자 합이 반드시 `10`의 배수가 되도록 보정하고, 시작 시점 인접 합 10 조합을 최소 12쌍 이상 보장합니다.
+- **62% 내부 코어 히트박스 (`app.js`):** 드래그 박스가 각 사과 셀의 중앙 62% 코어 영역과 겹칠 때만 선택되어 대각선 드래그 시 스치기 오선택을 줄였습니다.
+- **엄지 가림 방지 플로팅 합계 배지:** 드래그 박스 위쪽에 실시간 합계를 띄우고, 합이 `10`일 때 에메랄드/골드로 즉시 강조합니다.
+- **2D 누적합 엔진 & 데드락 즉시 감지:** 매 제거마다 8,415개 직사각형을 O(1) 누적합으로 스캔해 남은 고유 유효 조합 수를 계산하고, 조합이 0개가 되면 즉시 종료 처리합니다.
+
+## GitHub Pages 실행
+
+1. **Settings → Pages** → Branch `main` / `/(root)` → **Save**
+2. 폰에서 `https://arxmoa.github.io/apple-ten/`에 접속해 드래그 손맛과 시인성을 테스트합니다.

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#faf6ef">
+  <title>APPLE TEN</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="hud">
+      <div class="hud-row">
+        <div class="hud-metric">
+          <span class="metric-label">SCORE</span>
+          <div class="metric-value-wrap">
+            <strong id="hud-score" class="metric-value">0</strong>
+            <span class="metric-sub">/170</span>
+          </div>
+        </div>
+
+        <div class="hud-center">
+          <strong id="hud-time" class="time-value">120.0</strong>
+          <div class="meta-pills">
+            <span id="hud-moves" class="meta-pill">조합 0</span>
+            <span id="hud-seed" class="meta-pill is-muted">#------</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="restart-btn" class="hud-btn" type="button" aria-label="새 보드로 다시 시작">재시작</button>
+        </div>
+      </div>
+
+      <div class="time-track" aria-hidden="true">
+        <div id="time-fill" class="time-fill"></div>
+      </div>
+    </header>
+
+    <main id="board-stage" class="board-stage">
+      <div id="board-frame" class="board-frame">
+        <div id="board-grid" class="board-grid" role="application" aria-label="사과게임 보드"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Fixed Selection Box & Anti-Occlusion Sum Badge -->
+  <div id="drag-box" class="drag-box" hidden aria-hidden="true"></div>
+  <div id="sum-badge" class="sum-badge" hidden aria-hidden="true">0</div>
+
+  <!-- Start Overlay -->
+  <div id="start-overlay" class="overlay">
+    <div class="card">
+      <div class="eyebrow">MAKE 10 // STAGE 1 CORE</div>
+      <h1 class="title">APPLE <span>TEN</span></h1>
+      <p class="subtitle">드래그한 사과의 합이 <strong>정확히 10</strong>이면 제거됩니다.</p>
+
+      <div id="seed-banner" class="seed-banner" hidden></div>
+
+      <div class="stat-strip">
+        <div class="stat-box">
+          <span class="stat-label">BEST SCORE</span>
+          <strong id="best-score">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">BOARD</span>
+          <strong id="layout-label">10 × 17</strong>
+        </div>
+      </div>
+
+      <button id="start-btn" class="cta-btn" type="button">PLAY</button>
+
+      <div class="tips">
+        <span>빈칸을 가로질러 멀리 있는 사과도 묶을 수 있어요</span>
+        <span>모바일 세로(10×17) · PC 가로(17×10) 시드 100% 호환</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div id="gameover-overlay" class="overlay" hidden>
+    <div class="card">
+      <div id="over-eyebrow" class="eyebrow">TIME UP</div>
+      <h2 id="over-title" class="over-title">게임 종료</h2>
+
+      <div class="final-score-box">
+        <span class="stat-label">FINAL SCORE</span>
+        <div id="final-score" class="final-score">0</div>
+        <span id="new-best-pill" class="new-best-pill" hidden>NEW BEST</span>
+        <div id="final-seed" class="final-seed">SEED #------</div>
+      </div>
+
+      <div class="stat-strip three">
+        <div class="stat-box">
+          <span class="stat-label">CLEAR</span>
+          <strong id="final-rate">0%</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">TIME LEFT</span>
+          <strong id="final-time">0.0s</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">MAX CLEAR</span>
+          <strong id="final-max-clear">0개</strong>
+        </div>
+      </div>
+
+      <button id="retry-new-btn" class="cta-btn" type="button">새 보드로 다시</button>
+      <button id="retry-same-btn" class="ghost-btn" type="button">같은 시드 다시 도전</button>
+    </div>
+  </div>
+
+  <script src="./engine.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
