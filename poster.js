@@ -20,6 +20,12 @@
         golden: '#fbbf24',
         statBg: '#111827',
         statBorder: '#263248',
+        winBg: 'rgba(52, 211, 153, 0.2)',
+        winText: '#6ee7b7',
+        loseBg: 'rgba(251, 113, 133, 0.2)',
+        loseText: '#fda4af',
+        drawBg: 'rgba(148, 163, 184, 0.2)',
+        drawText: '#cbd5e1',
       };
     }
     if (theme === 'focus') {
@@ -38,6 +44,12 @@
         golden: '#d97706',
         statBg: '#f8fafc',
         statBorder: '#e2e8f0',
+        winBg: 'rgba(5, 150, 105, 0.14)',
+        winText: '#047857',
+        loseBg: 'rgba(225, 29, 72, 0.12)',
+        loseText: '#be123c',
+        drawBg: 'rgba(100, 116, 139, 0.15)',
+        drawText: '#334155',
       };
     }
     return {
@@ -55,6 +67,12 @@
       golden: '#f59e0b',
       statBg: '#faf7f2',
       statBorder: '#e8dfd1',
+      winBg: 'rgba(16, 185, 129, 0.16)',
+      winText: '#059669',
+      loseBg: 'rgba(244, 63, 94, 0.14)',
+      loseText: '#e11d48',
+      drawBg: 'rgba(120, 110, 99, 0.15)',
+      drawText: '#57534e',
     };
   }
 
@@ -96,6 +114,16 @@
       const vRows = isTransposed ? cols : rows;
       const board = payload.board instanceof Uint8Array ? payload.board : null;
       const goldenMask = payload.goldenMask instanceof Uint8Array ? payload.goldenMask : null;
+      const myScore = Number(payload.score) || 0;
+      const clearedCount = Number(payload.clearedApples) || 0;
+      const remainCount = Math.max(0, totalCells - clearedCount);
+      const isVersus = Boolean(
+        payload.isVersus &&
+        payload.rivalLabel &&
+        payload.rivalScore != null &&
+        Number.isFinite(Number(payload.rivalScore))
+      );
+      const rivalScore = isVersus ? Number(payload.rivalScore) : 0;
 
       // Outer backdrop
       ctx.fillStyle = pal.bgOuter;
@@ -122,32 +150,86 @@
       ctx.font = '800 18px "Pretendard", system-ui, sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText('APPLE TEN · CLEAR HEATMAP', innerX, cursorY);
+      ctx.fillText(
+        isVersus ? 'APPLE TEN · VERSUS HEATMAP' : 'APPLE TEN · CLEAR HEATMAP',
+        innerX,
+        cursorY
+      );
 
+      let metaLine = String(payload.metaLine || '');
+      if (isVersus && !metaLine.includes(payload.rivalLabel)) {
+        metaLine = metaLine ? `${metaLine} · vs ${payload.rivalLabel}` : `vs ${payload.rivalLabel}`;
+      }
       ctx.fillStyle = pal.muted;
       ctx.font = '700 18px "Pretendard", system-ui, sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(String(payload.metaLine || ''), innerX + innerW, cursorY);
+      ctx.fillText(metaLine, innerX + innerW, cursorY);
 
       cursorY += 32;
-      ctx.fillStyle = pal.text;
-      ctx.font = '900 48px "Pretendard", system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      const scoreText = payload.isRush
-        ? `${Number(payload.score) || 0} PTS`
-        : `${Number(payload.score) || 0} / ${totalCells}`;
-      ctx.fillText(scoreText, innerX, cursorY);
+      const rate = Math.min(100, Math.round((clearedCount / totalCells) * 100));
 
-      ctx.fillStyle = pal.cleared;
-      ctx.font = '800 24px "Pretendard", system-ui, sans-serif';
-      ctx.textAlign = 'right';
-      const rate = Math.min(100, Math.round(((Number(payload.clearedApples) || 0) / totalCells) * 100));
-      ctx.fillText(`CLEAR ${rate}%`, innerX + innerW, cursorY + 12);
+      if (isVersus) {
+        ctx.fillStyle = pal.text;
+        ctx.font = '900 46px "Pretendard", system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${myScore} vs ${rivalScore}`, innerX, cursorY);
+
+        const diff = myScore - rivalScore;
+        const outcome = payload.versusOutcome || (diff > 0 ? 'win' : (diff < 0 ? 'lose' : 'draw'));
+        let pillLabel = 'DRAW';
+        let pillBg = pal.drawBg;
+        let pillText = pal.drawText;
+        if (outcome === 'win') {
+          pillLabel = diff > 0 ? `WIN +${diff}` : 'WIN';
+          pillBg = pal.winBg;
+          pillText = pal.winText;
+        } else if (outcome === 'lose') {
+          pillLabel = diff < 0 ? `LOSE ${diff}` : 'LOSE';
+          pillBg = pal.loseBg;
+          pillText = pal.loseText;
+        }
+
+        ctx.font = '900 20px "Pretendard", system-ui, sans-serif';
+        const pillTextW = Math.ceil(ctx.measureText(pillLabel).width);
+        const pillW = pillTextW + 32;
+        const pillH = 38;
+        const pillX = innerX + innerW - pillW;
+        const pillY = cursorY + 7;
+
+        roundRect(ctx, pillX, pillY, pillW, pillH, 999);
+        ctx.fillStyle = pillBg;
+        ctx.fill();
+
+        ctx.fillStyle = pillText;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pillLabel, pillX + pillW * 0.5, pillY + pillH * 0.5 + 1);
+
+        ctx.fillStyle = pal.cleared;
+        ctx.font = '800 20px "Pretendard", system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`CLEAR ${rate}%`, pillX - 16, pillY + pillH * 0.5 + 1);
+      } else {
+        ctx.fillStyle = pal.text;
+        ctx.font = '900 48px "Pretendard", system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        const scoreText = payload.isRush
+          ? `${myScore} PTS`
+          : `${myScore} / ${totalCells}`;
+        ctx.fillText(scoreText, innerX, cursorY);
+
+        ctx.fillStyle = pal.cleared;
+        ctx.font = '800 24px "Pretendard", system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`CLEAR ${rate}%`, innerX + innerW, cursorY + 12);
+      }
 
       cursorY += 74;
 
       // Mini heatmap container
       const heatmapBoxH = 610;
+      const legendReserve = 34;
       roundRect(ctx, innerX, cursorY, innerW, heatmapBoxH, 24);
       ctx.fillStyle = pal.boardBg;
       ctx.fill();
@@ -157,7 +239,7 @@
 
       const mapPad = 24;
       const mapAvailW = innerW - mapPad * 2;
-      const mapAvailH = heatmapBoxH - mapPad * 2;
+      const mapAvailH = heatmapBoxH - legendReserve - mapPad * 2;
       const gap = vCols >= 15 || vRows >= 15 ? 4 : 6;
       const cellW = Math.floor((mapAvailW - (vCols - 1) * gap) / vCols);
       const cellH = Math.floor((mapAvailH - (vRows - 1) * gap) / vRows);
@@ -165,7 +247,7 @@
       const gridW = vCols * cellPx + (vCols - 1) * gap;
       const gridH = vRows * cellPx + (vRows - 1) * gap;
       const gridX = innerX + Math.floor((innerW - gridW) * 0.5);
-      const gridY = cursorY + Math.floor((heatmapBoxH - gridH) * 0.5);
+      const gridY = cursorY + Math.floor((heatmapBoxH - legendReserve - gridH) * 0.5);
 
       for (let vr = 0; vr < vRows; vr++) {
         for (let vc = 0; vc < vCols; vc++) {
@@ -199,33 +281,30 @@
         }
       }
 
-      // Legend inside heatmap bottom-right / bottom-left
+      // Dynamic width legend inside heatmap bottom-left (prevents overlap across OS fonts)
+      const legendItems = [
+        { color: pal.cleared, text: `제거 ${clearedCount}칸` },
+        { color: pal.alive, text: `남은 ${remainCount}칸` },
+      ];
+      if (payload.isRush) {
+        legendItems.push({ color: pal.golden, text: '황금' });
+      }
+
       const legendY = cursorY + heatmapBoxH - 20;
       ctx.font = '700 14px "Pretendard", system-ui, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
 
-      ctx.fillStyle = pal.cleared;
-      ctx.beginPath();
-      ctx.arc(innerX + 24, legendY, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.muted;
-      ctx.fillText(`제거 ${Number(payload.clearedApples) || 0}칸`, innerX + 36, legendY);
-
-      ctx.fillStyle = pal.alive;
-      ctx.beginPath();
-      ctx.arc(innerX + 146, legendY, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.muted;
-      ctx.fillText(`남은 ${Math.max(0, totalCells - (Number(payload.clearedApples) || 0))}칸`, innerX + 158, legendY);
-
-      if (payload.isRush) {
-        ctx.fillStyle = pal.golden;
+      let lx = innerX + 24;
+      for (let i = 0; i < legendItems.length; i++) {
+        const item = legendItems[i];
+        ctx.fillStyle = item.color;
         ctx.beginPath();
-        ctx.arc(innerX + 268, legendY, 6, 0, Math.PI * 2);
+        ctx.arc(lx, legendY, 6, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = pal.muted;
-        ctx.fillText('황금', innerX + 280, legendY);
+        ctx.fillText(item.text, lx + 12, legendY);
+        lx += 12 + Math.ceil(ctx.measureText(item.text).width) + 26;
       }
 
       cursorY += heatmapBoxH + 24;

@@ -1,7 +1,8 @@
 (() => {
   'use strict';
 
-  const CACHE_VERSION = 'apple-ten-pwa-v4.1';
+  const CACHE_VERSION = 'apple-ten-pwa-v4.2';
+  const NETWORK_TIMEOUT_MS = 2800;
   const STATIC_ASSETS = [
     './',
     './index.html',
@@ -66,6 +67,17 @@
     );
   }
 
+  function fetchWithTimeout(request, timeoutMs = NETWORK_TIMEOUT_MS) {
+    if (typeof AbortController === 'undefined') {
+      return fetch(request);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(request, { signal: controller.signal }).finally(() => {
+      clearTimeout(timer);
+    });
+  }
+
   self.addEventListener('fetch', (event) => {
     const request = event.request;
     if (request.method !== 'GET') return;
@@ -73,10 +85,28 @@
     const url = new URL(request.url);
     if (!isSameOriginAsset(url)) return;
 
-    // Network-first with cache fallback for HTML & JS/CSS entry files so updates arrive promptly
+    // Normalize navigate requests to ./index.html so ?seed=...&ghost=... URLs never bloat cache storage
+    if (request.mode === 'navigate') {
+      event.respondWith(
+        fetchWithTimeout(request)
+          .then((response) => {
+            if (response && response.status === 200 && response.type === 'basic') {
+              const copy = response.clone();
+              caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy)).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() =>
+            caches.match('./index.html').then((cached) => cached || caches.match('./'))
+          )
+      );
+      return;
+    }
+
+    // Network-first with 2.8s timeout fallback for core JS/CSS/manifest files
     if (isCoreShellRequest(request, url)) {
       event.respondWith(
-        fetch(request)
+        fetchWithTimeout(request)
           .then((response) => {
             if (response && response.status === 200 && response.type === 'basic') {
               const copy = response.clone();
@@ -85,7 +115,7 @@
             return response;
           })
           .catch(() =>
-            caches.match(request).then((cached) => cached || caches.match('./index.html'))
+            caches.match(request, { ignoreSearch: true }).then((cached) => cached || caches.match('./index.html'))
           )
       );
       return;
@@ -93,7 +123,7 @@
 
     // Cache-first for static visual/media assets with network fallback
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(request, { ignoreSearch: true }).then((cached) => {
         if (cached) return cached;
         return fetch(request).then((response) => {
           if (response && response.status === 200 && response.type === 'basic') {

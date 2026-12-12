@@ -137,7 +137,7 @@
       window.location.reload();
     });
 
-    window.addEventListener('load', () => {
+    const registerSw = () => {
       navigator.serviceWorker
         .register('./sw.js', { scope: './' })
         .then((reg) => {
@@ -168,7 +168,13 @@
         .catch(() => {
           // Offline or restricted origin; core app still runs standalone
         });
-    });
+    };
+
+    if (document.readyState === 'complete') {
+      registerSw();
+    } else {
+      window.addEventListener('load', registerSw, { once: true });
+    }
   }
 
   function init(hooks = {}) {
